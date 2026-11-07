@@ -91,7 +91,6 @@ Xposed.spacejoy.top/
 │               │   ├── StatusBarMeterHookBase.kt   hook 点安装、视图写入、样式与排布
 │               │   ├── StatusBarMeterState.kt      两个 Hook 的贡献者与文本组装
 │               │   └── MeterReader.kt              sysfs / 粘性电池广播 / TrafficStats 只读数据源
-│               ├── soundrecorder/DisableListAutoPlayHook.kt
 │               ├── douyin/DouYinNoCropHook.kt（+ NoCropFitApplier / NoCropReflect / NoCropVideoAspect）
 │               └── generic/InstallerRedirectHook.kt
 └── app/                         UI 层（模块 App）
@@ -385,7 +384,7 @@ JADX_JAR="D:/Otheapps/jadx-gui/lib/jadx-gui-1.5.6-all.jar"
 |---|---|---|---|
 | `系统界面_17.03.260226.r.apk` | `com.android.systemui` | 17.03.260226.r | LockColon / DeviceCenterSize / cc_card_* 等 4 个 SystemUI hook |
 | `系统界面组件_18.3.2.22.0.apk` | `miui.systemui.plugin` | 18.3.2.22.0 | 控制中心插件代码（DeviceCenterSize 的类来源） |
-| `录音机_8.1.5-779121d13.apk` | `com.android.soundrecorder` | 8.1.5-779121d13 | DisableListAutoPlay |
+| `录音机_8.1.5-779121d13.apk` | `com.android.soundrecorder` | 8.1.5-779121d13 | 旧版素材；`disable_list_autoplay` 已于 2026-11-08 移除，**仅备查** |
 | `123云盘_3.3.0.apk` | `com.mfcloudcalculate.networkdisk` | 3.3.0 | InstallerRedirect |
 | `时钟_18.26.0.apk` | `com.android.deskclock` | 18.26.0 | 新增素材（2026-10-02），**用途待定** |
 | `网易云音乐_9.6.05.apk` | `com.netease.cloudmusic` | 9.6.05 | 新增素材（2026-10-02），**用途待定** |

@@ -24,14 +24,6 @@ object HookCatalog {
             category = AppCategory.SYSTEM,
             note = "锁屏 / 状态栏 / 控制中心；也承载「系统界面组件」的插件代码",
         ),
-        // 录音机虽然位于系统分区，但属于「功能型应用」而非系统框架，
-        // 因此按用户应用归类（二级菜单）。
-        TargetApp(
-            packageName = "com.android.soundrecorder",
-            displayName = "录音机",
-            category = AppCategory.THIRD_PARTY,
-            note = "录音列表 / 播放界面",
-        ),
         // 时钟属于系统应用，但响铃界面是独立 Activity，改动只需重启时钟进程。
         TargetApp(
             packageName = "com.android.deskclock",
@@ -111,18 +103,6 @@ object HookCatalog {
                 "com.android.systemui.statusbar.notification.row.NotificationRowContentBinderInjectorImpl#useOneLine(android.content.Context, android.content.Context, android.app.Notification)",
                 "com.miui.systemui.notification.MiuiBaseNotifUtil#isCustomViewNotification(android.app.Notification)",
                 "com.miui.systemui.notification.MiuiBaseNotifUtil#isGlobalInCallNotification(android.content.Context, java.lang.String, android.app.Notification)",
-            ),
-        ),
-        HookMeta(
-            id = "disable_list_autoplay",
-            name = "录音列表点击不自动播放",
-            description = "点击录音列表条目时不再自动开始播放，只进入详情界面，避免误触外放。",
-            targetPackages = listOf("com.android.soundrecorder"),
-            category = HookCategory.SOUND_RECORDER,
-            defaultEnabled = true,
-            hookPoints = listOf(
-                "com.android.soundrecorder.fragment.N#z(android.view.View, int)",
-                "com.android.soundrecorder.fragment.ContentFragment#q1(android.os.Bundle)",
             ),
         ),
         HookMeta(

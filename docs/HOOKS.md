@@ -1,7 +1,8 @@
 # Hook 功能清单与 hook 点定位表
 
-> **复核状态**：当前共 14 个 Hook；其中 13 个已单独成节并实测验证（2026-09-26 ~ 2026-10-17），
+> **复核状态**：当前共 13 个 Hook；其中 12 个已单独成节并实测验证（2026-09-26 ~ 2026-10-17），
 > `mini_heads_up` 尚未补章节。
+> `disable_list_autoplay`（录音列表点击不自动播放）已于 2026-11-08 按需求移除，详见 `PROGRESS.md`。
 > 工具链路：`jadx-headless-mcp-v2`（32 个 MCP 工具）+ jadx CLI 全量反编译
 > （jadx-ai-mcp 插件已弃用；jadx-GUI 不再打开，all.jar 仅 CLI 模式）；
 > 抖音（55 个 dex）改用 `dexdump`（build-tools 36.1.0）按 class_defs 逐类验证。
@@ -19,7 +20,6 @@
 |---|---|---|---|
 | `lock_colon` | 系统界面 17.03.260226.r | 30,160 类 | ✅ **9/9 hook 点全部正确**（2026-11-08 手机端 MT 复验通过） |
 | `device_center_size` | 系统界面组件 18.3.2.22.0 / **18.3.2.57.0** | 4,525 / 14,398 类 | ✅ **4/4 hook 点全部正确**（2026-11-08 在 18.3.2.57.0 上逐类复验通过，资源名同样保留） |
-| `disable_list_autoplay` | 录音机 8.1.5-779121d13 | 5,385 类 | ⚠️→✅ **1 处已失效并修正**（`o1` → `q1`） |
 | `installer_redirect` | Android Framework API | 无需反编译 | ✅ 均为稳定公开 API |
 | `douyin_nocrop` | 抖音 40.6.0（400601） | 55 个 dex | ✅ **5/5 hook 点全部正确** |
 | `cc_card_order` | 系统界面组件 18.3.2.22.0 / **18.3.2.57.0** | 4,525 / 14,398 类 | ✅ 参考 HyperStar `QSControlCenterList`，8 个控制器 `getPriority`（新版全部仍在；另新增 4 个可排序控制器尚未纳入） |
@@ -140,71 +140,7 @@ Settings.Secure["constant_template_editor_info"]  (JSON)
 
 ---
 
-## 3. disable_list_autoplay —— 录音列表点击不自动播放 ⚠️→✅
-
-| 项 | 值 |
-|---|---|
-| 实现类 | `libhook/.../rules/soundrecorder/DisableListAutoPlayHook.kt` |
-| 目标 APK | `D:/Code/Android/APK/Hook/录音机_8.1.5-779121d13.apk` |
-| 目标进程 | `com.android.soundrecorder` |
-| 复核结论 | **1 处失效已修正**，其余正确 |
-
-### ⚠️ 本次复核的核心产出：旧脚本的方法名已失效
-
-| 旧 BeanShell 脚本写的 | jadx 实测 | 结论 |
-|---|---|---|
-| `fragment.N#z(View, int)` | `N.java:1798 public final void z(View view, int i2)` | ✅ 仍然正确 |
-| `ContentFragment#o1(Bundle)` | **`ContentFragment#q1(Bundle)`**（`ContentFragment.java:2028`） | ❌ **已失效 → 已修正** |
-| `PlaybackFragment#J1(Bundle)` | 读取点在 `PlaybackFragment.java:1496`（`f5825R = bundle.getBoolean("playback_auto", false)`） | ⚠️ 只读，无需 hook |
-
-`q1` 是播放入口的**铁证**：方法体首行日志即
-`p053j1.c.a("SoundRecorder:ContentFragment", "startPlayback")`。
-
-### 数据链（完整，已验证）
-
-```
-N.java:1798   public final void z(View view, int i2)          <- 列表项点击
-N.java:1880   bundle.putBoolean("playback_auto", true)
-N.java:1886   this.f6464o.q1(bundle)                          <- 汇聚点
-
-另有 4 处 putBoolean("playback_auto", true)：
-ContentFragment.java:475   普通入口
-ContentFragment.java:819   intent.getBooleanExtra("playback_auto", ...) 透传
-ContentFragment.java:859   OSBot 卡片入口
-ContentFragment.java:902   其他入口
-
-          ↓ 全部汇聚到
-ContentFragment.java:2028  public final void q1(Bundle bundle)   [日志 "startPlayback"]
-ContentFragment.java:2040  public final void r1(Bundle bundle)   [switchToPlaybackFragment]
-
-其他设置点（不需要改）：
-C0357g.java:119                    通知栏播放入口
-SoundRecorderToolService.java:714  工具服务入口
-
-          ↓ 最终读取
-PlaybackFragment.java:1496  this.f5825R = bundle.getBoolean("playback_auto", false)
-```
-
-### 修正内容
-
-实现改为「**候选名列表 + 自动探测**」：
-
-```kotlin
-val PLAYBACK_ENTRY_CANDIDATES = listOf("q1", "o1", "p1", "startPlayback")
-```
-
-按序探测第一个存在的方法并 hook。下次录音机更新后即使 `q1` 改名，也只需往候选表补一个名字，
-不必重读代码。候选表已含旧脚本记录的 `o1`，因此对历史版本同样兼容。
-
-### 为什么用 ThreadLocal 标记
-
-`playback_auto = true` 也出现在通知栏（`C0357g`）与工具服务（`SoundRecorderToolService`）路径，
-那是**正常的自动播放**，不应拦截。因此只在 `N#z`（列表点击）打标记，
-在播放入口消费标记 —— 只影响列表点击这一条来源。
-
----
-
-## 4. installer_redirect —— 安装请求回归系统默认安装器 ✅
+## 3. installer_redirect —— 安装请求回归系统默认安装器 ✅
 
 | 项 | 值 |
 |---|---|
@@ -283,7 +219,7 @@ val PLAYBACK_ENTRY_CANDIDATES = listOf("q1", "o1", "p1", "startPlayback")
 
 ---
 
-## 5. douyin_nocrop —— 抖音不裁剪 ✅
+## 4. douyin_nocrop —— 抖音不裁剪 ✅
 
 | 项 | 值 |
 |---|---|
@@ -342,7 +278,7 @@ Feed 流视频 / 图集按**原始宽高比完整显示**（等比贴合全屏�
 
 ---
 
-## 6. cc_card_order —— 控制中心卡片排序 ✅
+## 5. cc_card_order —— 控制中心卡片排序 ✅
 
 | 项 | 值 |
 |---|---|
@@ -381,7 +317,7 @@ Feed 流视频 / 图集按**原始宽高比完整显示**（等比贴合全屏�
 
 ---
 
-## 7. cc_card_tiles —— 磁贴卡片自定义内容 ✅
+## 6. cc_card_tiles —— 磁贴卡片自定义内容 ✅
 
 | 项 | 值 |
 |---|---|
@@ -413,7 +349,7 @@ Feed 流视频 / 图集按**原始宽高比完整显示**（等比贴合全屏�
 
 ---
 
-## 8. status_bar_meter —— 状态栏功耗/温度仪表 ✅
+## 7. status_bar_meter —— 状态栏功耗/温度仪表 ✅
 
 | 项 | 值 |
 |---|---|
@@ -428,7 +364,7 @@ Feed 流视频 / 图集按**原始宽高比完整显示**（等比贴合全屏�
 接管状态栏「实时网速」的显示位置，改为显示所选指标：功耗（W）、电流（mA）、
 CPU 温度、电池温度。最多 4 项，可单行 / 双行排布。
 
-> 网速已拆成独立的 `status_bar_speed`（见 §9）—— 两者共用同一个原生显示位，
+> 网速已拆成独立的 `status_bar_speed`（见 §8）—— 两者共用同一个原生显示位，
 > 同时开启时按「仪表在前、网速在后」合并成单行 / 双行文本。
 
 ### 参数页形态
@@ -565,7 +501,7 @@ CPU 温度、电池温度。最多 4 项，可单行 / 双行排布。
 
 ---
 
-## 9. status_bar_speed —— 状态栏实时网速 ✅
+## 8. status_bar_speed —— 状态栏实时网速 ✅
 
 | 项 | 值 |
 |---|---|
@@ -582,7 +518,7 @@ CPU 温度、电池温度。最多 4 项，可单行 / 双行排布。
 
 ### 参数页形态
 
-结构同 §8：**独立整屏页**，逐行 −/＋ 步进 + 点数字手动输入。
+结构同 §7：**独立整屏页**，逐行 −/＋ 步进 + 点数字手动输入。
 
 | 参数 | 类型 / 选项 | 默认 |
 |---|---|---|
@@ -637,12 +573,12 @@ CPU 温度、电池温度。最多 4 项，可单行 / 双行排布。
 
 1. **hook 点只能装一次**：两个 Hook 都会走 `onHook()`，靠
    `StatusBarMeterState.claimInstaller()` 保证只装一遍（后到的只注册贡献者）。
-2. 其余坑同 §8（`-$$Nest$mupdateVisibility` 钉字段、改参必须 `proceed(Object[])`、
+2. 其余坑同 §7（`-$$Nest$mupdateVisibility` 钉字段、改参必须 `proceed(Object[])`、
    定时器里先 `setVisibilityByController(true)` 再写文本）。
 
 ---
 
-## 10. cloudmusic_no_smartplay_loading —— 去掉心动模式加载弹窗 ✅
+## 9. cloudmusic_no_smartplay_loading —— 去掉心动模式加载弹窗 ✅
 
 | 项 | 值 |
 |---|---|
@@ -838,7 +774,7 @@ APK 自带 native 风控（`libsec-lib.so` / `libnetmobsec-4.4.7.so` / `libnetde
 
 ---
 
-## 11. alarm_swap_snooze_dismiss —— 上滑改为延迟提醒 ✅
+## 10. alarm_swap_snooze_dismiss —— 上滑改为延迟提醒 ✅
 
 | 项 | 值 |
 |---|---|
@@ -914,7 +850,7 @@ private fun isTimerScreen(activity: Any?): Boolean =
 
 ---
 
-## 12. alarm_swipe_dismiss_distance —— 加长上滑距离 ✅
+## 11. alarm_swipe_dismiss_distance —— 加长上滑距离 ✅
 
 | 项 | 值 |
 |---|---|
@@ -953,7 +889,7 @@ if ((yvel >= -mFlingVelocity || mScrollPercent <= 0.15f) && mScrollPercent <= 0.
 
 ---
 
-## 13. amap_default_route —— 高德默认出行方式 ✅
+## 12. amap_default_route —— 高德默认出行方式 ✅
 
 | 项 | 值 |
 |---|---|
@@ -1036,7 +972,7 @@ PlanHomePresenter#onPageCreated / #onNewIntent
 
 ---
 
-## 14. 新增 Hook 的模板
+## 13. 新增 Hook 的模板
 
 ```kotlin
 package top.spacejoy.spacehook.libhook.rules.xxx

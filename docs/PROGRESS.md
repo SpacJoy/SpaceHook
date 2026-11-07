@@ -1,7 +1,7 @@
 # SpaceHook 开发进度
 
 > **交接必读**：本文件记录项目的实时状态。每次实质性改动后请更新「变更日志」一节。
-> 最后更新：2026-11-08（移除 `com.miui.aod` 注入 + 按真机新版插件复核 hook 点 + 修仪表槽位挂载失败）
+> 最后更新：2026-11-08（移除 `com.miui.aod` 注入、移除录音机 `disable_list_autoplay`、按真机新版插件复核 hook 点、修仪表槽位挂载失败）
 
 ---
 
@@ -30,6 +30,7 @@
 | 19 | 参数页形态重构（仿 HyperCeiler） | ❌ 已回退 | `HookParam` 曾新增 `Toggle`（开关）/ `group`（分组标题）/ `dependsOn`（依赖某开关，关时置灰）/ `IntRange.unit`（显示单位），`HookParamsScreen` 重写为「总开关卡 + 分组参数卡 + 底部按钮」，行按类型渲染成开关行 / 下拉行 / 滑条行。真机验证曾通过（`分发完成：成功 6 / 共 6`），但**用户要求回退**（2026-10-04，显示不正常）：4 个 UI 文件退回重构前的逐行形态，`HookParam` 的 4 个新成员一并移除；**hook 层未受影响** |
 | 20 | 网易云音乐 `cloudmusic_no_smartplay_loading` | ⚠️ 修复待复测 | 去掉心动模式加载弹窗（黑底 + 红心动画 +「正在打开心动模式...」）。**9.6.13 上失效两次**：①类名漂移 `activity.ha`→`ma`（已用锚点解决）②同类功能被编译出**两份实现**（`activity.ma` + `i1.c` 桥接），只挂一份会漏。当前改挂上游唯一入口 `showAIModeLoadingDialog`，并遍历所有声明该方法的类逐个挂；离线 dex 已核对，待真机复测 |
 | 21 | 时钟闹钟操作 `alarm_swap_snooze_dismiss` / `alarm_swipe_dismiss_distance` | ✅ 完成 | 两个独立开关：①交换「上滑关闭」与「点击延迟提醒」（文案同步：按钮→「关闭闹钟」、底部→「滑动延迟提醒」）②加长上滑距离（阈值 30~90% 可调，默认 60%，并禁用快速一甩通道）。真机验证：按钮关闭、上滑延迟（排到 1 分钟后）、10% 回弹、64% 放行 |
+| 22 | 录音机 `disable_list_autoplay` | ❌ 已移除 | 2026-11-08 按需求完整删除：hook 实现 / `HookRegistry` 映射与 import / `HookCatalog` 的 `HookMeta` 与「录音机」`TargetApp` / `scope.list` 的 `com.android.soundrecorder` 行 / 文档全部同步。`HookCategory.SOUND_RECORDER` 保留待后续功能挂入。**移除原因**：录音机升到 8.1.10 后混淆名漂移（`N#z` 已不在该类），且 8.1.10 原生只在「AI 搜索分片」路径才 `playback_auto=true`，普通点击本就不自动播放，功能已无必要 |
 
 ---
 
@@ -350,6 +351,31 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 
 ## 五、变更日志
 
+### 2026-11-08 移除录音机 `disable_list_autoplay`
+
+**决策**：按需求完整删除该 Hook（不是修，是删）。
+
+**清理面**（按 `docs/PROGRESS.md` 既有的「删除一个 Hook 的标准清理面」执行）：
+
+| 位置 | 改动 |
+|---|---|
+| `libhook/.../rules/soundrecorder/DisableListAutoPlayHook.kt` | 删除文件（`git rm`），空目录一并移除 |
+| `libhook/.../base/HookRegistry.kt` | 删除 `import` 与 `"disable_list_autoplay" to { … }` 映射 |
+| `common/.../HookCatalog.kt` | 删除 `HookMeta`；「录音机」`TargetApp` 无其他 Hook 使用，一并删除 |
+| `libhook/src/main/resources/META-INF/xposed/scope.list` | 删除 `com.android.soundrecorder` 行 |
+| `docs/HOOKS.md` | 删除 §3 整节；后续 §4~§14 顺延为 §3~§13；内部 `§8`/`§9` 交叉引用同步为 `§7`/`§8`；总览表删行；头部 Hook 总数 14 → 13 |
+| `README.md` / `docs/新手代码地图.md` / `AGENTS.md` | 删除对应功能行与目录树里的 `soundrecorder/DisableListAutoPlayHook.kt` |
+
+**保留项**：`HookCategory.SOUND_RECORDER`（分类是 UI 稳定词表，不随功能删除而删）。
+
+**为什么删而不是修**：真机录音机已升到 **8.1.10-f70e15704**，而该 Hook 的混淆名锚点
+`com.android.soundrecorder.fragment.N#z(View, int)` 在新版里已不存在（8.1.10 的
+`fragment.N` 只剩 `<init>` 与 `aa()`）。同时 8.1.10 的 `fragment.M#z` 里
+`playback_auto` 只在「AI 搜索分片 + 引擎已初始化」路径为 `true`，普通点击恒为 `false` ——
+也就是说**新版原生行为本来就符合需求**，再维持一个需要持续跟混淆名的 Hook 没有价值。
+
+---
+
 ### 2026-11-08 移除息屏显示注入 + 真机新版复核 + 仪表槽位挂载修复
 
 **背景**：按需求去掉「息屏显示」（`com.miui.aod`）的 hook，并用 MT 管理器 MCP
@@ -374,7 +400,7 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 |---|---|---|---|
 | `com.android.systemui` | 17.03.260226.r | 同版本 | ✅ hook 点全部有效 |
 | `miui.systemui.plugin`（系统界面组件） | **18.3.2.57.0** | 18.3.2.22.0 | ✅ hook 点全部有效（详见下） |
-| `com.android.soundrecorder` | **8.1.10-f70e15704** | 8.1.5 | ⚠️ 混淆名漂移，见第 3 节 |
+| `com.android.soundrecorder` | **8.1.10-f70e15704** | 8.1.5 | ➖ 混淆名漂移，对应 Hook 已于同日移除（见上一节） |
 | `com.android.deskclock` | **18.31.0** | 18.28.0 | ✅ 字段与方法名全部有效 |
 | `com.autonavi.minimap` | **17.02.0.2010** | 17.01.0.2012 | 结构锚点定位，未改动 |
 | `com.miui.aod` | DEV-2455.2.0.1 | — | 已移除注入 |

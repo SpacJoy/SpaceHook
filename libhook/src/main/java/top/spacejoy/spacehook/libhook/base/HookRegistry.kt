@@ -6,7 +6,6 @@ import top.spacejoy.spacehook.libhook.rules.clock.AlarmSwapSnoozeDismissHook
 import top.spacejoy.spacehook.libhook.rules.clock.AlarmSwipeDismissDistanceHook
 import top.spacejoy.spacehook.libhook.rules.douyin.DouYinNoCropHook
 import top.spacejoy.spacehook.libhook.rules.generic.InstallerRedirectHook
-import top.spacejoy.spacehook.libhook.rules.soundrecorder.DisableListAutoPlayHook
 import top.spacejoy.spacehook.libhook.rules.systemui.CardStyleTilesHook
 import top.spacejoy.spacehook.libhook.rules.systemui.ControlCenterOrderHook
 import top.spacejoy.spacehook.libhook.rules.systemui.DeviceCenterSizeHook
@@ -35,9 +34,6 @@ object HookRegistry {
         "cc_card_tiles" to { CardStyleTilesHook() },
         "status_bar_meter" to { StatusBarMeterHook() },
         "status_bar_speed" to { StatusBarSpeedHook() },
-
-        // ===== 录音机 =====
-        "disable_list_autoplay" to { DisableListAutoPlayHook() },
 
         // ===== 时钟 =====
         "alarm_swap_snooze_dismiss" to { AlarmSwapSnoozeDismissHook() },
