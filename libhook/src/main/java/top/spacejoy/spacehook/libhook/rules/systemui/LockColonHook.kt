@@ -6,7 +6,7 @@ import top.spacejoy.spacehook.libhook.base.BaseHook
  * 锁屏「大时钟」强制显示冒号。
  *
  * 目标 APK：`D:/Code/Android/APK/Hook/系统界面_17.03.260226.r.apk`
- * 目标进程：`com.android.systemui`（渲染 + 写回）/ `com.miui.aod`（编辑界面预览）
+ * 目标进程：`com.android.systemui`（渲染 + 写回）
  *
  * ## 问题背景（待 jadx 复核）
  * 锁屏时钟是否显示冒号由一段 JSON 决定：
@@ -26,8 +26,12 @@ import top.spacejoy.spacehook.libhook.base.BaseHook
  * - **B 写入层**：把所有写入 `constant_template_editor_info` 的路径
  *   （`generateEditorInfo` / `writeEditorInfoIntoSettings` / `Settings.Secure.putString*`）
  *   中的 `"isColonShow":false` 改写成 true，根治重启失效；
- * - **C 编辑进程**：在 `com.miui.aod` 中额外点亮独立的 `colon_view`，
- *   保证编辑界面的预览也有冒号。
+ *
+ * ## 不覆盖息屏显示（`com.miui.aod`）
+ * 2026-11-08 按需求移除了对息屏显示进程的注入：`scope.list` 不再包含
+ * `com.miui.aod`，`targetPackages` 也只剩 `com.android.systemui`。
+ * 原来「C 编辑进程」那一层（在 AOD 里点亮独立 `colon_view`）随之作废，
+ * 进程判定分支也一并简化 —— 本 Hook 现在**只在 SystemUI 进程**运行。
  */
 class LockColonHook : BaseHook("lock_colon") {
 
@@ -44,9 +48,6 @@ class LockColonHook : BaseHook("lock_colon") {
         const val CLS_OTA_INTERACTOR = "com.android.keyguard.ota.KeyguardOTAInteractor"
         const val CLS_SECURE = "android.provider.Settings\$Secure"
     }
-
-    /** SystemUI 主进程的冒号是「分钟内联」样式，不能再点亮独立 colon_view，否则会双冒号 */
-    private val isSystemUiProcess: Boolean get() = packageName == "com.android.systemui"
 
     override fun onHook() {
         hookAllInOne()
@@ -75,13 +76,10 @@ class LockColonHook : BaseHook("lock_colon") {
 
         beforeBooleanArg(clazz, "setEditorColonShow")
 
-        if (!isSystemUiProcess) {
-            beforeBooleanArg(clazz, "setEditorColonViewVisible")
-        } else {
-            logd("SystemUI 进程跳过 setEditorColonViewVisible（避免双冒号）")
-        }
-
-        logd("渲染层已挂载")
+        // setEditorColonViewVisible 是给「编辑预览」点亮独立 colon_view 用的，
+        // 只有 AOD 进程才需要；SystemUI 的冒号是「分钟内联」样式，
+        // 在这里点亮会变成双冒号，所以**不挂**。
+        logd("渲染层已挂载（跳过 setEditorColonViewVisible，避免双冒号）")
     }
 
     private fun hookClockStyleInfo() {

@@ -24,12 +24,6 @@ object HookCatalog {
             category = AppCategory.SYSTEM,
             note = "锁屏 / 状态栏 / 控制中心；也承载「系统界面组件」的插件代码",
         ),
-        TargetApp(
-            packageName = "com.miui.aod",
-            displayName = "息屏显示",
-            category = AppCategory.SYSTEM,
-            note = "锁屏时钟编辑预览",
-        ),
         // 录音机虽然位于系统分区，但属于「功能型应用」而非系统框架，
         // 因此按用户应用归类（二级菜单）。
         TargetApp(
@@ -89,8 +83,8 @@ object HookCatalog {
         HookMeta(
             id = "lock_colon",
             name = "锁屏大时钟显示冒号",
-            description = "强制锁屏「大时钟」样式显示冒号；同时修正设置写入层，重启系统界面后依然生效，并同步覆盖息屏显示的时钟编辑预览。",
-            targetPackages = listOf("com.android.systemui", "com.miui.aod"),
+            description = "强制锁屏「大时钟」样式显示冒号；同时修正设置写入层，重启系统界面后依然生效。",
+            targetPackages = listOf("com.android.systemui"),
             category = HookCategory.SYSTEM_UI,
             defaultEnabled = true,
             hookPoints = listOf(
