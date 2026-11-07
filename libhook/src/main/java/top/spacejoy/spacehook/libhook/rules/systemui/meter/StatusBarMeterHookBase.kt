@@ -299,16 +299,24 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
 
         // anchor 是原生网速视图，用来定位容器。但它可能被超级岛 / 状态栏重建清空，
         // 所以 anchor 为空时退回到「上次记下的容器」继续工作，别让仪表跟着停摆。
-        val attached = when {
-            anchor != null -> MeterSlot.ensure(anchor)
-            else -> MeterSlot.ensureIn(MeterSlot.liveContainer())
+        //
+        // ⚠️ 只看 anchor 非空是不够的：视图还在登记表里、但**已经从窗口上摘下来**时，
+        // `anchor.parent` 是 null，`MeterSlot.ensure()` 会在第一步直接返回 false
+        // （真机日志里那两条「挂载失败: anchor=true 容器=true 已有视图=true」就是这个原因）。
+        // 因此必须连 parent 一起判断，拿不到父容器就退回兜底路径。
+        val anchorContainer = anchor?.parent as? ViewGroup
+        val attached = if (anchor != null && anchorContainer != null) {
+            MeterSlot.ensure(anchor)
+        } else {
+            MeterSlot.ensureIn(MeterSlot.liveContainer())
         }
         if (!attached) {
             if (slotDiagLeft > 0) {
                 slotDiagLeft--
                 logw(
                     "仪表槽位挂载失败: anchor=" + (anchor != null) +
-                        " 容器=" + (MeterSlot.liveContainer() != null) +
+                        " anchor父容器=" + (anchorContainer != null) +
+                        " 兜底容器=" + (MeterSlot.liveContainer() != null) +
                         " 已有视图=" + (MeterSlot.viewForLog() != null),
                 )
             }
