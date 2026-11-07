@@ -5,6 +5,11 @@
 > 工具链路：`jadx-headless-mcp-v2`（32 个 MCP 工具）+ jadx CLI 全量反编译
 > （jadx-ai-mcp 插件已弃用；jadx-GUI 不再打开，all.jar 仅 CLI 模式）；
 > 抖音（55 个 dex）改用 `dexdump`（build-tools 36.1.0）按 class_defs 逐类验证。
+>
+> **2026-11-08 追加复核**：本地素材落后于真机，改用**手机端 MT 管理器 MCP**
+> （`http://192.168.31.5:8787/mcp`，`mt_apk_*` 工具）直接读手机上安装的 APK，
+> 复核了系统界面 17.03.260226.r（同版本）与系统界面组件 **18.3.2.57.0**（本地只有 18.3.2.22.0）
+> 的全部 hook 点，结果全部有效。详见 `docs/PROGRESS.md` 的 2026-11-08 变更日志。
 
 ---
 
@@ -12,13 +17,13 @@
 
 | Hook id | 目标 APK | 反编译规模 | 结论 |
 |---|---|---|---|
-| `lock_colon` | 系统界面 17.03.260226.r | 30,160 类 | ✅ **9/9 hook 点全部正确** |
-| `device_center_size` | 系统界面组件 18.3.2.22.0 | 4,525 类 | ✅ **4/4 hook 点全部正确** |
+| `lock_colon` | 系统界面 17.03.260226.r | 30,160 类 | ✅ **9/9 hook 点全部正确**（2026-11-08 手机端 MT 复验通过） |
+| `device_center_size` | 系统界面组件 18.3.2.22.0 / **18.3.2.57.0** | 4,525 / 14,398 类 | ✅ **4/4 hook 点全部正确**（2026-11-08 在 18.3.2.57.0 上逐类复验通过，资源名同样保留） |
 | `disable_list_autoplay` | 录音机 8.1.5-779121d13 | 5,385 类 | ⚠️→✅ **1 处已失效并修正**（`o1` → `q1`） |
 | `installer_redirect` | Android Framework API | 无需反编译 | ✅ 均为稳定公开 API |
 | `douyin_nocrop` | 抖音 40.6.0（400601） | 55 个 dex | ✅ **5/5 hook 点全部正确** |
-| `cc_card_order` | 系统界面组件 18.3.2.22.0 | 4,525 类 | ✅ 参考 HyperStar `QSControlCenterList`，8 个控制器 `getPriority` |
-| `cc_card_tiles` | 系统界面组件 18.3.2.22.0 | 4,525 类 | ✅ 参考 HyperStar `QSCardTileList`，`QSController#getCardStyleTileSpecs` |
+| `cc_card_order` | 系统界面组件 18.3.2.22.0 / **18.3.2.57.0** | 4,525 / 14,398 类 | ✅ 参考 HyperStar `QSControlCenterList`，8 个控制器 `getPriority`（新版全部仍在；另新增 4 个可排序控制器尚未纳入） |
+| `cc_card_tiles` | 系统界面组件 18.3.2.22.0 / **18.3.2.57.0** | 4,525 / 14,398 类 | ✅ 参考 HyperStar `QSCardTileList`，`QSController#getCardStyleTileSpecs`（新版仍在，被 `QSCardsController#createCardTiles` 消费） |
 | `status_bar_meter` | 系统界面 17.03.260226.r | 30,160 类 | ✅ 接管 `NetworkSpeedView`，真机已验证（功耗 / 电流 / CPU 温度 / 电池温度） |
 | `status_bar_speed` | 系统界面 17.03.260226.r | 30,160 类 | ✅ 同显示位独立网速开关，真机已验证（与仪表合并显示） |
 | `cloudmusic_no_smartplay_loading` | 网易云音乐 9.6.08 / 9.6.13 | 20 个 dex / 约 18 万类 | ⚠️ 抓 `Dialog#show` 调用栈首定位；经历两次失效（9.6.13 类名漂移 → 已用锚点解决；9.6.13 出现两份实现 → 已改挂上游 `showAIModeLoadingDialog`），**待真机复测** |
@@ -33,7 +38,7 @@
 |---|---|
 | 实现类 | `libhook/.../rules/systemui/LockColonHook.kt` |
 | 目标 APK | `D:/Code/Android/APK/Hook/系统界面_17.03.260226.r.apk` |
-| 目标进程 | `com.android.systemui`、`com.miui.aod` |
+| 目标进程 | `com.android.systemui`（2026-11-08 起不再注入 `com.miui.aod`） |
 | 复核结论 | **全部正确，无需修改** |
 
 ### 复核明细
@@ -66,8 +71,9 @@ Settings.Secure["constant_template_editor_info"]  (JSON)
 
 ### 实现要点（与代码一致）
 
-- **SystemUI 主进程不点亮独立 `colon_view`**，避免双冒号
-  （`setEditorColonViewVisible` 仅在 `com.miui.aod` 挂载）
+- **不点亮独立 `colon_view`**，避免双冒号（`setEditorColonViewVisible` 不挂）
+- **不注入 `com.miui.aod`**（2026-11-08 按需求移除）：`scope.list` 已删除该行，
+  `targetPackages` 只剩 `com.android.systemui`；息屏显示的时钟编辑预览不再受本模块影响
 - `ClockBean.isColonShow` 是 **private 非 final**（`ClockBean.java:59`）→ 反射可改 ✅
 - ⚠️ `ClockStyleInfo.isColonShow` 是 **`public final`**（`:108`），**不要直接改它**；
   本实现只改 `ClockBean`，且时机在 `convertInfoFromClockBean` 读取之前，因此无需触碰 final 字段

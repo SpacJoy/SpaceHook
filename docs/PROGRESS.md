@@ -1,7 +1,7 @@
 # SpaceHook 开发进度
 
 > **交接必读**：本文件记录项目的实时状态。每次实质性改动后请更新「变更日志」一节。
-> 最后更新：2026-10-29（修复 `status_bar_meter` 槽位「温度行消失」—— 样式通道隔离 + 自愈）
+> 最后更新：2026-11-08（移除 `com.miui.aod` 注入 + 按真机新版插件复核 hook 点 + 修仪表槽位挂载失败）
 
 ---
 
@@ -349,6 +349,123 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 ---
 
 ## 五、变更日志
+
+### 2026-11-08 移除息屏显示注入 + 真机新版复核 + 仪表槽位挂载修复
+
+**背景**：按需求去掉「息屏显示」（`com.miui.aod`）的 hook，并用 MT 管理器 MCP
+（`http://192.168.31.5:8787/mcp`）直接读手机上的最新 APK 复核全部 hook 点
+（本地素材已落后，见下表）。
+
+#### 1. 移除 `com.miui.aod` 注入
+
+| 位置 | 改动 |
+|---|---|
+| `libhook/src/main/resources/META-INF/xposed/scope.list` | 删除 `com.miui.aod` 行 |
+| `common/.../HookCatalog.kt` | 删除「息屏显示」`TargetApp`；`lock_colon.targetPackages` 只剩 `com.android.systemui` |
+| `libhook/.../rules/systemui/LockColonHook.kt` | 删除 `isSystemUiProcess` 分支与 `setEditorColonViewVisible` 挂载（那是给 AOD 编辑预览点亮独立 `colon_view` 用的），本 Hook 现在只在 SystemUI 进程运行 |
+| `docs/HOOKS.md` / `docs/新手代码地图.md` | 同步更新目标进程说明 |
+
+> SystemUI 的冒号是「分钟内联」样式，在它里面点亮独立 `colon_view` 会变成双冒号，
+> 所以 `setEditorColonViewVisible` 本来就没在 SystemUI 挂过 —— 这次是把这条路径彻底删干净。
+
+#### 2. 真机 APK 版本 vs 本地素材（2026-11-08 实测）
+
+| 应用 | 手机实际 | 本地素材 | 结论 |
+|---|---|---|---|
+| `com.android.systemui` | 17.03.260226.r | 同版本 | ✅ hook 点全部有效 |
+| `miui.systemui.plugin`（系统界面组件） | **18.3.2.57.0** | 18.3.2.22.0 | ✅ hook 点全部有效（详见下） |
+| `com.android.soundrecorder` | **8.1.10-f70e15704** | 8.1.5 | ⚠️ 混淆名漂移，见第 3 节 |
+| `com.android.deskclock` | **18.31.0** | 18.28.0 | ✅ 字段与方法名全部有效 |
+| `com.autonavi.minimap` | **17.02.0.2010** | 17.01.0.2012 | 结构锚点定位，未改动 |
+| `com.miui.aod` | DEV-2455.2.0.1 | — | 已移除注入 |
+
+#### 3. 系统界面（17.03.260226.r）hook 点复核
+
+用 MT 的 `mt_apk_dex_read_class_outline` 逐个核对，**全部命中**：
+
+```
+✅ com.miui.clock.allInOne.AllInOneBase
+   refreshFullTimeStrings()V                 public final
+   setClockStyleInfo(Lcom/miui/clock/module/ClockStyleInfo;)V
+   setEditorColonShow(Z)V
+   setEditorColonViewVisible(Z)V             （已不再挂载）
+   字段 mColonShow:Z                          public（非 final，可反射改写）
+✅ com.miui.clock.module.ClockStyleInfo
+   convertInfoFromClockBean(ILandroid/content/Context;Lcom/miui/clock/module/ClockBean;)L...;  public static
+✅ com.miui.clock.module.ClockBean
+   setColonShow(Z)V                           public；字段 isColonShow:Z 为 private（可写）
+✅ com.android.keyguard.ota.KeyguardOTAInteractor
+   generateEditorInfo(Ljava/lang/String;)Ljava/lang/String;   public static
+   writeEditorInfoIntoSettings(Ljava/lang/String;)V
+✅ com.android.systemui.statusbar.notification.row.NotificationRowContentBinderInjectorImpl
+   isTransparent(Landroid/content/Context;)Z
+   useOneLine(Landroid/content/Context;Landroid/content/Context;Landroid/app/Notification;)Z
+✅ com.miui.systemui.notification.MiuiBaseNotifUtil
+   isCustomViewNotification(Landroid/app/Notification;)Z
+   isGlobalInCallNotification(Landroid/content/Context;Ljava/lang/String;Landroid/app/Notification;)Z
+✅ com.android.systemui.statusbar.policy.NetworkSpeedController
+   updateText([Ljava/lang/String;)V
+   -$$Nest$mupdateVisibility(NetworkSpeedController;String)V
+✅ com.android.systemui.statusbar.views.NetworkSpeedView
+   setNetworkSpeed(String,String) / onFinishInflate() / updateNetworkSpeed$1() / updateResources$15()
+```
+
+> `ClockStyleInfo.isColonShow` 仍是 **`public final`**，代码里只改 `ClockBean` 的字段，
+> 时机在 `convertInfoFromClockBean` 读取之前 —— 这个约束仍然成立。
+
+#### 4. 系统界面组件（18.3.2.57.0）hook 点复核
+
+`device_center_size` 依赖的 7 个类 + `cc_card_order` 的 8 个控制器 + `cc_card_tiles` 全部命中：
+
+```
+✅ DeviceCenterEntryViewHolder#changeMode(Mode,boolean,boolean,boolean)
+✅ DeviceCenterEntryViewHolder$Mode  字段 MODE_1_ROW / MODE_2_ROWS / MODE_COLLAPSED
+✅ DeviceCenterCardController#getMode() / #handleUpdateList(boolean)
+   字段 deviceItems / pendingUpdateList 均在
+✅ DeviceCenterEntryViewHolder$Companion#getDeviceCenterEntryHeight(Context, Mode)
+✅ DeviceCenterEntryController#getSpanSize()I   字段 spanSize 在
+✅ devices.DetailViewHolder / DeviceItemViewHolder#onConfigurationChanged(int)
+✅ miui.systemui.util.CommonUtils#setLayoutSize(View,int,int,boolean)
+✅ QSController#getCardStyleTileSpecs()Ljava/util/List;
+✅ 8 个排序控制器 getPriority()I（QSCards / Media / Brightness / Volume /
+   DeviceCenterEntry / DeviceControls / QSList / EditButton）
+```
+
+**资源名也全部保留**（`mt_apk_resource_read` 逐个取值）：
+
+| 资源 | 新版值 |
+|---|---|
+| `dimen/device_center_item_height` | 70.0dp |
+| `dimen/device_center_device_item_container_size` | 56.0dp |
+| `dimen/device_center_device_item_width` | 81.0dp |
+| `dimen/device_center_empty_item_height` | 72.0dp |
+| `layout/device_center_device_item` | res/pen.xml |
+| `layout/device_center_empty_item` | res/8cK.xml |
+
+`device_center_empty_item` 里的 `id/title`、`id/icon` 也都在，窄卡紧凑布局的后处理不受影响。
+
+**新增了 4 个参与排序的控制器**（`CompactQSCardController` / `WordlessModeController` /
+`CompactQSListController` / `SecurityFooterController`，都实现了 `getPriority()I` 并被
+`MainPanelContentDistributor` 的 `sortBy` 消费）。它们**尚未**纳入 `CC_ORDER_CARDS`，
+不纳入的后果只是这几张卡跟随原生顺序，不会出错。
+
+#### 5. 修复：仪表槽位偶发挂载失败
+
+真机日志里出现 2 次：
+
+```
+[status_bar_meter] 仪表槽位挂载失败: anchor=true 容器=true 已有视图=true
+```
+
+**根因**：`refreshSlot()` 只看 `anchor != null` 就走 `MeterSlot.ensure(anchor)`，
+而 `ensure()` 第一行是 `anchor.parent as? ViewGroup ?: return false`。
+状态栏重建/超级岛占位后，登记表里的 `NetworkSpeedView` 实例还在（`anchor != null`），
+但**已经从窗口上摘下来了**（`parent == null`）→ 直接返回 false，
+而这时本可以走 `ensureIn(liveContainer())` 兜底。
+
+**修复**（`StatusBarMeterHookBase.kt` `refreshSlot()`）：连 `anchor.parent` 一起判断，
+拿不到父容器就退回兜底路径；诊断日志也补上 `anchor父容器` 与 `兜底容器` 两项，
+避免下次再从「三个 true」里猜原因。
 
 ### 2026-10-29 修复 `status_bar_meter` 槽位「温度行消失」（样式通道隔离 + 自愈）
 
