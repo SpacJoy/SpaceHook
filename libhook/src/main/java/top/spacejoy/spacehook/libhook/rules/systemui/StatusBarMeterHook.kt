@@ -87,8 +87,8 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
                         SLOT_POWER -> reader.powerWatts()
                             ?.let { withUnit(MeterReader.fmt(it, decimals), "w", UNIT_POWER) }
 
-                        SLOT_CURRENT -> reader.currentMilliAmps()
-                            ?.let { withUnit(MeterReader.fmt(it, decimals), "mA", UNIT_POWER) }
+                        SLOT_CURRENT -> reader.currentDisplay(decimals)
+                            ?.let { (value, unit) -> withUnit(value, unit, UNIT_POWER) }
 
                         SLOT_CPU_TEMP -> reader.cpuTempCelsius()
                             ?.let { withUnit(MeterReader.fmt(it, tempDigits), "℃", UNIT_TEMP) }

@@ -352,6 +352,18 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 
 ## 五、变更日志
 
+### 2026-12-03 `status_bar_meter` 电流自动切换 mA / A
+
+**需求**：电流不再固定 mA —— 不足 1A 用 mA 且不带小数，≥1A 用 A 并保留小数位。
+
+**改法**：
+
+| 位置 | 改动 |
+|---|---|
+| `libhook/.../meter/MeterReader.kt` | 新增 `currentDisplay(digits): Pair<String, String>?`：`currentMilliAmps()` 不足 999.5 返回 `fmt(millis, 0) to "mA"`，否则 `fmt(millis / 1000.0, digits) to "A"`。阈值取 999.5 而非 1000，避免四舍五入后显示成「1000mA」 |
+| `libhook/.../StatusBarMeterHook.kt` | `SLOT_CURRENT` 分支改用 `currentDisplay(decimals)` 拿到值 + 单位，再交给 `withUnit` 决定是否隐藏单位 |
+| `common/.../HookCatalog.kt` | 「小数位数」说明补充：小数点只作用于功耗与 A 单位的电流 |
+
 ### 2026-12-03 修复 `status_bar_meter` 槽位字体偏细、加粗无效
 
 **问题**：用户反馈独立槽位的字明显比状态栏其他文字细，选「加粗」也没变化。

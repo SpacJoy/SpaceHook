@@ -364,7 +364,7 @@ object HookCatalog {
                 HookParam.IntRange(
                     key = "decimals",
                     title = "小数位数",
-                    summary = "功耗 / 电流保留的小数位（温度固定：CPU 取整、电池一位）",
+                    summary = "功耗 / 电流（A）保留的小数位（电流不足 1A 时用 mA 取整；温度固定：CPU 取整、电池一位）",
                     default = 1,
                     min = 0,
                     max = 2,

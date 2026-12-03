@@ -84,6 +84,19 @@ internal class MeterReader(private val context: Context) {
         return if (millis.isFinite() && millis < 100_000.0) millis else null
     }
 
+    /**
+     * 电流的显示文本与单位：不足 1A 用 mA 并取整，≥1A 用 A 并保留 [digits] 位小数。
+     * 阈值取 999.5 而不是 1000，避免四舍五入后出现「1000mA」。
+     */
+    fun currentDisplay(digits: Int): Pair<String, String>? {
+        val millis = currentMilliAmps() ?: return null
+        return if (millis >= 999.5) {
+            fmt(millis / 1000.0, digits) to "A"
+        } else {
+            fmt(millis, 0) to "mA"
+        }
+    }
+
     /** 电池温度（℃）：电池广播 "temperature" 为十分之一摄氏度 */
     fun batteryTempCelsius(): Double? {
         val tenths = battery()?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE)
