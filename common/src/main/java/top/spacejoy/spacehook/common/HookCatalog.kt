@@ -370,6 +370,16 @@ object HookCatalog {
                     max = 2,
                 ),
                 HookParam.Select(
+                    key = "current_unit_threshold",
+                    title = "电流转 A 阈值",
+                    summary = "电流达到这一毫安数就换成 A（不足 1A 时自动保留 2 位小数，其余至少 1 位）",
+                    default = 999,
+                    options = listOf(
+                        HookParam.Select.Option(99, "大于 99 mA"),
+                        HookParam.Select.Option(999, "大于 999 mA"),
+                    ),
+                ),
+                HookParam.Select(
                     key = "hide_unit",
                     title = "单位",
                     summary = "是否隐藏 w / mA / ℃ 后缀；可按「只隐藏温度」或「只隐藏功耗与电流」细分",

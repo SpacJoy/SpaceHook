@@ -87,7 +87,7 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
                         SLOT_POWER -> reader.powerWatts()
                             ?.let { withUnit(MeterReader.fmt(it, decimals), "w", UNIT_POWER) }
 
-                        SLOT_CURRENT -> reader.currentDisplay(decimals)
+                        SLOT_CURRENT -> reader.currentDisplay(decimals, currentThresholdMillis)
                             ?.let { (value, unit) -> withUnit(value, unit, UNIT_POWER) }
 
                         SLOT_CPU_TEMP -> reader.cpuTempCelsius()
@@ -130,6 +130,9 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
         )
 
     private val decimals: Int get() = cfg("decimals", 1).coerceIn(0, 2)
+
+    /** 电流转 A 的阈值（mA），只允许 99 / 999 两档 */
+    private val currentThresholdMillis: Int get() = if (cfg("current_unit_threshold", 999) == 99) 99 else 999
 
     /** 温度是否保留小数（0 位 / 1 位） */
     private val tempDigits: Int get() = if (cfg("temp_decimal", OFF) == ON) 1 else 0
