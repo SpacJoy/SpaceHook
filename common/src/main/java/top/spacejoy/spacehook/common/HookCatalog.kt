@@ -364,7 +364,7 @@ object HookCatalog {
                 HookParam.IntRange(
                     key = "decimals",
                     title = "小数位数",
-                    summary = "功耗 / 电流（A）保留的小数位（电流不足 1A 时用 mA 取整；温度固定：CPU 取整、电池一位）",
+                    summary = "功耗 / 电流（A）保留的小数位（电流低于转 A 阈值时用 mA 并取整；温度固定：CPU 取整、电池一位）",
                     default = 1,
                     min = 0,
                     max = 2,
@@ -372,7 +372,7 @@ object HookCatalog {
                 HookParam.Select(
                     key = "current_unit_threshold",
                     title = "电流转 A 阈值",
-                    summary = "电流达到这一毫安数就换成 A（不足 1A 时自动保留 2 位小数，其余至少 1 位）",
+                    summary = "电流达到这一毫安数就换成 A（A 单位至少保留 1 位小数）",
                     default = 999,
                     options = listOf(
                         HookParam.Select.Option(99, "大于 99 mA"),

@@ -360,7 +360,7 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 
 | 位置 | 改动 |
 |---|---|
-| `libhook/.../meter/MeterReader.kt` | 新增 `currentDisplay(digits, thresholdMillis): Pair<String, String>?`：毫安数低于 `thresholdMillis + 0.5` 返回 `fmt(millis, 0) to "mA"`（加 0.5 是为了避免四舍五入后显示出阈值本身，例如 999.6mA 变成「1000mA」）；否则换算成 A，小数位取 `maxOf(digits, if (amps < 1.0) 2 else 1)`，保证 0.1A 这种量级不会被抹成整数 |
+| `libhook/.../meter/MeterReader.kt` | 新增 `currentDisplay(digits, thresholdMillis): Pair<String, String>?`：毫安数低于 `thresholdMillis + 0.5` 返回 `fmt(millis, 0) to "mA"`（加 0.5 是为了避免四舍五入后显示出阈值本身，例如 999.6mA 变成「1000mA」）；否则换算成 A，小数位取 `maxOf(digits, 1)` |
 | `libhook/.../StatusBarMeterHook.kt` | `SLOT_CURRENT` 改用 `currentDisplay(decimals, currentThresholdMillis)` 拿到值 + 单位，再交给 `withUnit`；新增 `currentThresholdMillis`，读 `current_unit_threshold`，只有 99 和 999 两档，其他值回落 999 |
 | `common/.../HookCatalog.kt` | 「小数位数」说明补充小数点只作用于功耗与 A 单位的电流；新增 Select「电流转 A 阈值」（`current_unit_threshold`，选项 99 / 999，默认 999） |
 

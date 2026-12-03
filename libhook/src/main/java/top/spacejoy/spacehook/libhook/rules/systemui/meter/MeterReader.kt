@@ -87,14 +87,12 @@ internal class MeterReader(private val context: Context) {
     /**
      * 电流的显示文本与单位：低于 [thresholdMillis] 用 mA 并取整，达到阈值用 A 并保留小数。
      * 比较时加 0.5，避免四舍五入后出现「1000mA」这种撞阈值的值。
-     * A 单位至少留 1 位小数；不足 1A 时至少 2 位，否则 0.1A 这种量级会被抹成整数。
+     * A 单位至少留 1 位小数，否则 1.5A 会被抹成「2A」。
      */
     fun currentDisplay(digits: Int, thresholdMillis: Int): Pair<String, String>? {
         val millis = currentMilliAmps() ?: return null
         if (millis < thresholdMillis + 0.5) return fmt(millis, 0) to "mA"
-        val amps = millis / 1000.0
-        val aDigits = maxOf(digits, if (amps < 1.0) 2 else 1)
-        return fmt(amps, aDigits) to "A"
+        return fmt(millis / 1000.0, maxOf(digits, 1)) to "A"
     }
 
     /** 电池温度（℃）：电池广播 "temperature" 为十分之一摄氏度 */
