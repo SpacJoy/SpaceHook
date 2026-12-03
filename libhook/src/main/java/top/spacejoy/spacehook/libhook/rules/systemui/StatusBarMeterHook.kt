@@ -63,7 +63,7 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
 
             override val refreshMs: Int get() = cfg("refresh_ms", 1000).coerceIn(500, 5000)
 
-            /** 一个槽位一段；读不到数据的槽位直接跳过 */
+            /** 一个槽位一段；读不到数据的槽位返回空串占位，位置不后移 */
             override fun render(reader: MeterReader): List<String> {
                 // 仪表是右列：左空隙 = 与网速之间的间距，右空隙 = 与状态栏图标之间的间距
                 // 独立槽位后：左空隙 = 与左侧网速的距离，右空隙 = 与右侧电池的距离。
@@ -71,12 +71,16 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
                 StatusBarMeterState.meterGapLeftDp = cfg("gap_left", 6)
                 StatusBarMeterState.meterGapRightDp = cfg("gap_right", 6)
                 // 「仅充电时显示」：没插电就整段留空，把原生内容顶掉
-                if (cfg("in_charge", OFF) == ON && !reader.isCharging()) return listOf("")
+                // 返回与槽位数等长的空串，保持「下标 = 槽位」的对应关系不变
+                if (cfg("in_charge", OFF) == ON && !reader.isCharging()) return slots.map { "" }
                 val parts = ArrayList<String>(4)
                 val trace = StringBuilder()
                 for (slot in slots) {
                     if (slot == SLOT_OFF) {
                         trace.append("关 ")
+                        // 「关」也占一个位置：槽位号 → 位置(列, 行) 必须固定，
+                        // 否则关掉一项会让后面的项整体前移，看上去就像顺序乱了。
+                        parts.add("")
                         continue
                     }
                     val text = when (slot) {
@@ -95,8 +99,10 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
                         else -> null
                     }
                     trace.append(slotName(slot)).append(if (text == null) "=空" else "=$text").append(' ')
-                    if (text == null) continue
-                    parts.add(text)
+                    // 读不到值时**留空位而不是跳过**：这一项的位置必须占住，
+                    // 否则后面的槽位会整体前移，屏幕上表现为「顺序突然变了」。
+                    // 占位符由 StatusBarMeterState 在拼行时丢弃。
+                    parts.add(text ?: "")
                 }
                 if (renderDiagLeft > 0) {
                     renderDiagLeft--

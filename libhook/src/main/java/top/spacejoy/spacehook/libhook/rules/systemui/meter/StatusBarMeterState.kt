@@ -212,35 +212,65 @@ internal object StatusBarMeterState {
         val parts = ArrayList<String>(5)
         for (contributor in contributors.values.sortedBy { it.order }) {
             if (!contributor.separate) continue
-            parts.addAll(safeRender(contributor, source))
+            // 保留空占位：槽位的位置由「第几项」决定，不能因为这次没读到值就往前挤
+            parts.addAll(safeRender(contributor, source, keepPlaceholders = true))
         }
-        if (parts.isEmpty()) return ""
+        if (parts.none { it.isNotEmpty() }) return ""
         return if (primary.layout == LAYOUT_SINGLE) {
-            parts.joinToString(" ")
+            parts.filter { it.isNotEmpty() }.joinToString(" ")
         } else {
-            column(parts)
+            twoColumns(parts)
         }
     }
 
-    /** 渲染一个贡献者，异常时当空处理，绝不让它拖垮状态栏 */
-    private fun safeRender(contributor: Contributor, source: MeterReader): List<String> {
+    /**
+     * 渲染一个贡献者，异常时当空处理，绝不让它拖垮状态栏。
+     *
+     * [keepPlaceholders] = true 时保留贡献者返回的空串（槽位占位），
+     * 写原生网速视图那条链路则把空串滤掉——那里是按段数分两个文本框的，空段没有意义。
+     */
+    private fun safeRender(
+        contributor: Contributor,
+        source: MeterReader,
+        keepPlaceholders: Boolean = false,
+    ): List<String> {
         val rendered = try {
             contributor.render(source)
         } catch (_: Throwable) {
             emptyList()
         }
-        return rendered.filter { it.isNotEmpty() }
+        return if (keepPlaceholders) rendered else rendered.filter { it.isNotEmpty() }
     }
 
     /**
-     * 把一段内容排成 1–2 行：2 段以上就均衡切分（4 段 → 2+2，3 段 → 2+1），行间换行。
-     * 只有 1 段就保持单行——免得留下空的第二行。
+     * 把槽位排成「两列 × 两行」：
+     *
+     * ```
+     * 第 1 项  第 3 项
+     * 第 2 项  第 4 项
+     * ```
+     *
+     * 也就是说第 1、2 槽位是第一列（上下），第 3、4 槽位是第二列（上下）。
+     *
+     * **不能按「切一半」分行**（前一半一行、后一半一行）：那样 4 项时会排成
+     * 「1 2 / 3 4」，和 2 项时的「1 / 2」不是同一套视觉顺序，看起来就像开关
+     * 开到 4 项后顺序突然变了。这里按槽位下标奇偶分列，开了几项都保持同一顺序。
+     *
+     * 空串是「这一项这次没读到值」的占位：它只让自己那格留白，不牵动同一行/列
+     * 的其他项；整行都空的直接省掉，免得留一条空行。
      */
-    private fun column(list: List<String>): String {
-        if (list.isEmpty()) return ""
-        if (list.size <= 1) return list.joinToString(" ")
-        val half = (list.size + 1) / 2
-        return list.take(half).joinToString(" ") + "\n" + list.drop(half).joinToString(" ")
+    private fun twoColumns(parts: List<String>): String {
+        // 槽位下标 → 格子位置固定：0 = 左上，1 = 左下，2 = 右上，3 = 右下。
+        // 关掉的槽位和这次没读到值的槽位都是空串，只让自己那格留白。
+        fun cell(index: Int): String = parts.getOrNull(index).orEmpty()
+        val row1 = listOf(cell(0), cell(2)).filter { it.isNotEmpty() }
+        val row2 = listOf(cell(1), cell(3)).filter { it.isNotEmpty() }
+        return when {
+            row1.isEmpty() && row2.isEmpty() -> ""
+            row2.isEmpty() -> row1.joinToString(" ")
+            row1.isEmpty() -> row2.joinToString(" ")
+            else -> row1.joinToString(" ") + "\n" + row2.joinToString(" ")
+        }
     }
 
     private const val DEFAULT_REFRESH_MS = 1000

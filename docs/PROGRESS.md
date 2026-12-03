@@ -31,6 +31,7 @@
 | 20 | 网易云音乐 `cloudmusic_no_smartplay_loading` | ⚠️ 修复待复测 | 去掉心动模式加载弹窗（黑底 + 红心动画 +「正在打开心动模式...」）。**9.6.13 上失效两次**：①类名漂移 `activity.ha`→`ma`（已用锚点解决）②同类功能被编译出**两份实现**（`activity.ma` + `i1.c` 桥接），只挂一份会漏。当前改挂上游唯一入口 `showAIModeLoadingDialog`，并遍历所有声明该方法的类逐个挂；离线 dex 已核对，待真机复测 |
 | 21 | 时钟闹钟操作 `alarm_swap_snooze_dismiss` / `alarm_swipe_dismiss_distance` | ✅ 完成 | 两个独立开关：①交换「上滑关闭」与「点击延迟提醒」（文案同步：按钮→「关闭闹钟」、底部→「滑动延迟提醒」）②加长上滑距离（阈值 30~90% 可调，默认 60%，并禁用快速一甩通道）。真机验证：按钮关闭、上滑延迟（排到 1 分钟后）、10% 回弹、64% 放行 |
 | 22 | 录音机 `disable_list_autoplay` | ❌ 已移除 | 2026-11-08 按需求完整删除：hook 实现 / `HookRegistry` 映射与 import / `HookCatalog` 的 `HookMeta` 与「录音机」`TargetApp` / `scope.list` 的 `com.android.soundrecorder` 行 / 文档全部同步。`HookCategory.SOUND_RECORDER` 保留待后续功能挂入。**移除原因**：录音机升到 8.1.10 后混淆名漂移（`N#z` 已不在该类），且 8.1.10 原生只在「AI 搜索分片」路径才 `playback_auto=true`，普通点击本就不自动播放，功能已无必要 |
+| 23 | 小窗帧率上限 `freeform_fps_limit` | ❌ 已移除 | 2026-11-22 按需求完整删除：hook 实现（`rules/system/` 目录一并删）/ `HookRegistry` 映射、import 与分组注释 / `HookCatalog` 的 `HookMeta` 与「系统框架」`TargetApp` / `scope.list` 的 `system` 行（并把误改的引号格式还原）/ 文档全部同步。`HookCategory.SYSTEM_FRAMEWORK` 保留待后续功能挂入。**移除原因**：只压整屏刷新率上限无法根治小窗发热——小说类窗口静止时 app 本就不出帧，发热来自合成器每帧重算的模糊/阴影层；真要精细控制得改 `WindowState.mFrameRateVote`，收益也不覆盖主要场景，用户判定不值得留 |
 
 ---
 
@@ -47,7 +48,7 @@
 
 - `libhook/src/main/resources/META-INF/xposed/module.prop` → `minApiVersion=102` / `targetApiVersion=102`
 - `.../java_init.list` → `top.spacejoy.spacehook.libhook.SpaceHookEntry`
-- `.../scope.list` → 6 个包名（含 `system`）
+- `.../scope.list` → 6 个包名
 
 ### 2.3 Hook 框架核心
 
@@ -350,6 +351,75 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 ---
 
 ## 五、变更日志
+
+### 2026-12-03 修复 `status_bar_meter` 双行排布：改为按槽位固定列位（1、3 / 2、4）
+
+**问题**：用户反馈「只选 1–2 项时顺序正常，4 项全开顺序就变了」。
+
+**原因**：`StatusBarMeterState.column()` 按**本次渲染出的段数**对半切分（`half = (size + 1) / 2`），跟槽位号没有任何对应关系：
+
+| 情况 | 切出的行 |
+|---|---|
+| 4 段全在 | `1 2` / `3 4` |
+| 3 段（有一项暂时读不到值，被 `continue` 跳过） | `1 3` / `4` |
+| 2 段 | `1` / `2` |
+
+也就是说 2 项和 4 项根本是两套视觉顺序。此外 `powerWatts()` 需要 `voltage_now` 与 `current_now` 同时可读，`thermalGroups()` 扫空后有 30 秒退避期，槽位缺失是常态，所以行内容还会随读数抖动。
+
+**改法**：
+
+| 位置 | 改动 |
+|---|---|
+| `libhook/.../meter/StatusBarMeterState.kt` | `column()` → `twoColumns()`：槽位下标 → 格子位置硬绑定（0 左上 / 1 左下 / 2 右上 / 3 右下），空串只让自己那格留白，整行皆空才省行；`safeRender()` 增加 `keepPlaceholders` 参数，独立槽位链路保留空串，原生网速链路仍滤空 |
+| `libhook/.../StatusBarMeterHook.kt` | `SLOT_OFF` 与读不到值的槽位都 `parts.add("")` 占位（原来分别 `continue`/跳过），使 `parts` 下标恒等于槽位序号；「仅充电时显示」返回 `slots.map { "" }` 而非 `listOf("")` |
+| `common/.../HookCatalog.kt` | 四个槽位的 summary 标明双行时的列位；「排布方式」说明由「各指标均分到两行」改为「第 1、2 项占左列，第 3、4 项占右列」 |
+
+**效果**（双行）：
+
+```
+第1项  第3项
+第2项  第4项
+```
+
+单行不受影响（仍是 `parts` 顺序拼接）；关掉某项只留出空格位，后面的项不再前移。
+
+**验证**：`:app:assembleDebug` BUILD SUCCESSFUL（42s）。
+
+### 2026-11-22 移除 system_server 侧 Hook：小窗帧率上限 `freeform_fps_limit`
+
+**决策**：按需求完整删除，不留开关。该功能 2026-11-20 实现并装过真机，未验证就被撤下。
+
+**背景**：用户反馈「挂小窗就发热，全屏就正常」，ADB 取证（25098PN5AC / Android 17）确认根因不是解码开销，而是合成路径退化：
+
+| 退化点 | 全屏 | 小窗（实测） |
+|---|---|---|
+| 合成路径 | 视频层 `Comp Type = DEVICE`（HWC 直通） | 所有小窗层 `Comp Type = CLIENT`；`clientCompositionFrames / totalFrames = 3084 / 3084`（100% GPU） |
+| 刷新率 | 自适应 24 / 30 / 60 | 顶在 120Hz（桌面 Launcher `averageFPS = 120.6`） |
+| 每帧额外开销 | 无 | 圆角 / 阴影 / 背景模糊（`KawaseDualFilterV2`）重算 + 小窗进程不被冻结 |
+
+**清理面**：
+
+| 位置 | 改动 |
+|---|---|
+| `libhook/.../rules/system/FreeformFpsLimitHook.kt` | 删除文件；`rules/system/` 目录随之清空后一并删除 |
+| `libhook/.../base/HookRegistry.kt` | 删除 import、「===== 系统框架（system_server） =====」分组注释与 `"freeform_fps_limit" to { … }` 映射 |
+| `common/.../HookCatalog.kt` | 删除 `HookMeta` 与 `Constants.TARGET_SYSTEM` 的「系统框架」`TargetApp` |
+| `libhook/src/main/resources/META-INF/xposed/scope.list` | 删除 `system` 行；顺带把当时误改成带引号的 6 行**还原为 HEAD 的无引号格式** |
+| `docs/HOOKS.md` | 删除 §13 整节；模板由 §14 顺延回 §13；总览表删行；头部计数 14 → 13 |
+| `docs/PROGRESS.md` | 本段 + 进度表第 23 行 + §2.2 作用域包名计数去掉「（含 `system`）」 |
+
+**保留不删**：`HookCategory.SYSTEM_FRAMEWORK("系统框架")` 枚举值仍保留（分类是 UI 稳定词表），`Constants.TARGET_SYSTEM` 与 `onSystemServerStarting` 接线也保留，与 2026-10-29 移除 `adb_stay_awake` 时一致。
+
+**移除理由（技术结论，供以后重新评估）**：
+
+- 只压整屏 max 刷新率的收益边界有限：小说类窗口静止时 app 本就不出帧，发热来自合成器每帧重算的 `view_scale_blur`（`KawaseDualFilterV2`）、`MaskSnapshotLayer_recent_linkage`、`Miui Shadow stack of Task`；CLIENT 合成代价由「屏幕出帧次数 × 全屏层数」决定，不由 app 出帧次数决定。
+- 真要只限小窗应用出帧，得改 `WindowState.mFrameRateVote`（`WindowState.java:4245 getPendingTransaction().setFrameRate(...)`，经 `RefreshRatePolicy#updateFrameRateVote`，`RefreshRatePolicy.java:159`），但那只减少内容更新次数，不减少屏幕出帧次数，对主要症状无效。
+- 代价也不划算：整屏压 60 意味着小窗挂着时桌面滑动掉到 60，用户判定不值得。
+
+**当时查明的链路（保留备查）**：`DisplayContent#applySurfaceChangesTransaction()`（4454-4457 写 `mIsDualAPPWindowType`、4464 行消费）→ `DisplayManagerService$LocalService#setDisplayProperties` → `setDisplayPropertiesInternal`（3507 行）→ `AppRequestObserver#setAppRequest` → vote 6 `PRIORITY_APP_REQUEST_RENDER_FRAME_RATE_RANGE`。只压 max 不动 min 的原因：`RefreshRateVote.RenderVote.updateSummary` 里 `minPhysicalRefreshRate = max(minPhysicalRefreshRate, mMinRefreshRate)`，抬高 min 会锁死刷新率。
+
+**当时的编译踩坑（留作教训）**：Kotlin 字符串 `"…DisplayManagerService$LocalService"` 的 `$L` 被当成模板插值，报 `Const 'val' initializer must be a constant value` + `Unresolved reference 'LocalService'`，必须写成 `\$LocalService`。
+
 
 ### 2026-11-08 移除录音机 `disable_list_autoplay`
 
