@@ -414,7 +414,7 @@ object HookCatalog {
                 HookParam.Select(
                     key = "font_style",
                     title = "字体样式",
-                    summary = "细体走 sans-serif-light；加粗在原生字体上加粗",
+                    summary = "跟随系统 = 照抄状态栏原生字体；细体走 sans-serif-light；加粗在原生字体上加粗",
                     default = 0,
                     options = listOf(
                         HookParam.Select.Option(0, "跟随系统"),
@@ -624,7 +624,7 @@ object HookCatalog {
                 HookParam.Select(
                     key = "font_style",
                     title = "字体样式",
-                    summary = "细体走 sans-serif-light；加粗在原生字体上加粗",
+                    summary = "跟随系统 = 照抄状态栏原生字体；细体走 sans-serif-light；加粗在原生字体上加粗",
                     default = 0,
                     options = listOf(
                         HookParam.Select.Option(0, "跟随系统"),

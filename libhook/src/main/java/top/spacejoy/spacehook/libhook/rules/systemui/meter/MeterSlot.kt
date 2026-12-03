@@ -222,6 +222,10 @@ internal object MeterSlot {
         if (anchorNumber != null) {
             lastTextColor = anchorNumber.currentTextColor
             lastTextSizePx = anchorNumber.textSize
+            // 字体照抄原生现值：状态栏用的是 TextAppearance 指定的字体族，写 Typeface.DEFAULT
+            // （Roboto Regular）会明显更细，加粗也加不到同一个字面上。
+            anchorNumber.typeface?.let { lastTypeface = it }
+            lastFakeBold = anchorNumber.paint.isFakeBoldText
         }
         val color = if (anchorNumber != null) anchorNumber.currentTextColor else lastTextColor
         if (color != 0 && number.currentTextColor != color) {
@@ -243,12 +247,7 @@ internal object MeterSlot {
             number.setTextSize(TypedValue.COMPLEX_UNIT_SP, target)
         }
 
-        number.typeface = when (fontStyle) {
-            FONT_LIGHT -> Typeface.create("sans-serif-light", Typeface.NORMAL)
-            FONT_BOLD -> Typeface.create(number.typeface, Typeface.BOLD)
-            else -> Typeface.DEFAULT
-        }
-        number.paint.isFakeBoldText = fontStyle == FONT_BOLD
+        applyFont(number, fontStyle)
 
         number.gravity = when (align) {
             ALIGN_LEFT -> Gravity.START or Gravity.CENTER_VERTICAL
@@ -286,12 +285,7 @@ internal object MeterSlot {
         if (fontSizeSp > 0) {
             number.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp.toFloat())
         }
-        number.typeface = when (fontStyle) {
-            FONT_LIGHT -> Typeface.create("sans-serif-light", Typeface.NORMAL)
-            FONT_BOLD -> Typeface.create(number.typeface, Typeface.BOLD)
-            else -> Typeface.DEFAULT
-        }
-        number.paint.isFakeBoldText = fontStyle == FONT_BOLD
+        applyFont(number, fontStyle)
         number.gravity = when (align) {
             ALIGN_LEFT -> Gravity.START or Gravity.CENTER_VERTICAL
             ALIGN_CENTER -> Gravity.CENTER
@@ -300,6 +294,39 @@ internal object MeterSlot {
         // 位置归零：原生 updateResources$15() 会把这个 TextView 的 translationY 设成
         // 负偏移（给原生错位双行用的），在槽位里表现为整体抬升
         resetTranslationY()
+    }
+
+    /**
+     * 按配置写字体。
+     *
+     * 关键是**跟随系统时不能写 `Typeface.DEFAULT`**：那是 Roboto Regular，而状态栏
+     * 其他文字用的是 TextAppearance 里指定的字体族（比 Roboto 粗一档），所以「跟随系统」
+     * 反而显得明显更细，选「加粗」也只是在 Roboto 上加粗，仍然对不上旁边的原生文字。
+     * 原生字体族只能从 anchor 的 TextView 上抄（拿不到 style 常量），所以在 [write]
+     * 里记进 [lastTypeface]，这里复用它；抄不到时（例如槽位先于 anchor 出现）才退回默认。
+     */
+    private fun applyFont(text: TextView, fontStyle: Int) {
+        val base = lastTypeface ?: Typeface.DEFAULT
+        when (fontStyle) {
+            FONT_LIGHT -> {
+                // 与原生链路（StatusBarMeterHookBase.applyTypeface）保持完全一致，
+                // 两个 Hook 同时开时左右两段字重才不会差一档
+                text.typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+                text.paint.isFakeBoldText = false
+            }
+
+            FONT_BOLD -> {
+                text.typeface = Typeface.create(base, Typeface.BOLD)
+                // 沿用原生那层假粗：原生 `applyTypeface()` 对加粗也是「真粗 + isFakeBoldText」，
+                // 少了这一层就会比旁边的原生文字浅一档
+                text.paint.isFakeBoldText = lastFakeBold
+            }
+
+            else -> {
+                text.typeface = base
+                text.paint.isFakeBoldText = lastFakeBold
+            }
+        }
     }
 
     /**
@@ -420,9 +447,11 @@ internal object MeterSlot {
 
 
 
-    /** 上次从原生网速视图读到的文字颜色 / 字号，anchor 消失后沿用 */
+    /** 上次从原生网速视图读到的文字颜色 / 字号 / 字体，anchor 消失后沿用 */
     private var lastTextColor = 0
     private var lastTextSizePx = 0f
+    private var lastTypeface: Typeface? = null
+    private var lastFakeBold = false
 
 
     private const val CLS_VIEW = "com.android.systemui.statusbar.views.NetworkSpeedView"

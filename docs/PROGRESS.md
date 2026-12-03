@@ -352,6 +352,19 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 
 ## 五、变更日志
 
+### 2026-12-03 修复 `status_bar_meter` 槽位字体偏细、加粗无效
+
+**问题**：用户反馈独立槽位的字明显比状态栏其他文字细，选「加粗」也没变化。
+
+**原因**：`MeterSlot` 自建的 TextView 把字体写死成 `Typeface.DEFAULT`（Roboto Regular），而状态栏其他文字用的是 TextAppearance 指定的字体族，字重比 Roboto 高一档；「加粗」分支是 `Typeface.create(number.typeface, BOLD)`，基线仍是 Roboto，只是把细的那个再压粗，看起来依旧对不上旁边。
+
+**改法**：
+
+| 位置 | 改动 |
+|---|---|
+| `libhook/.../meter/MeterSlot.kt` | `write()` 从 anchor 的 `TextView` 上抄 `typeface` 与 `paint.isFakeBoldText` 存进 `lastTypeface` / `lastFakeBold`；两处重复的字体赋值收敛成 `applyFont()`：「跟随系统」用抄来的原生字体族，加粗在它基础上 `Typeface.BOLD` 并沿用原生那层假粗，细体保持 `sans-serif-light`（与 `StatusBarMeterHookBase.applyTypeface` 一致） |
+| `common/.../HookCatalog.kt` | 「字体样式」说明补上「跟随系统 = 照抄状态栏原生字体（两个 Hook 共用） |
+
 ### 2026-12-03 修复 `status_bar_meter` 双行排布：改为按槽位固定列位（1、3 / 2、4）
 
 **问题**：用户反馈「只选 1–2 项时顺序正常，4 项全开顺序就变了」。
