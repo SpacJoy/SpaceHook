@@ -58,6 +58,12 @@ object HookCatalog {
             category = AppCategory.THIRD_PARTY,
             note = "普通路线规划的默认出行方式",
         ),
+        TargetApp(
+            packageName = "com.hpbr.bosszhipin",
+            displayName = "BOSS直聘",
+            category = AppCategory.THIRD_PARTY,
+            note = "职位地图卡片直接跳第三方地图导航",
+        ),
     )
 
     // ==================== Hook 功能 ====================
@@ -762,6 +768,23 @@ object HookCatalog {
                         HookParam.Select.Option(1, "全部入口"),
                     ),
                 ),
+            ),
+        ),
+        HookMeta(
+            id = "boss_map_direct_picker",
+            name = "地图卡片直接选导航 App",
+            description = "点职位详情里的地图卡片时，不再进入 BOSS 自带的内置地图页，" +
+                "而是直接弹出「用哪个地图导航」的选择框（列出已安装的高德 / 百度 / 腾讯 / Google 地图）。" +
+                "已设置住址时带上「住址 → 公司」的完整路线，与内置页「导航」按钮的效果一致。",
+            targetPackages = listOf("com.hpbr.bosszhipin"),
+            category = HookCategory.BOSSZHIPIN,
+            defaultEnabled = true,
+            requiresReboot = true,
+            hookPoints = listOf(
+                "com.hpbr.bosszhipin.module.mapcompat.act.GeekRouteMapActivity#Df(Context, GeekRouteParam)" +
+                    "（14.210；manifest 注册类，19 个业务入口汇聚于此）",
+                "弹出：AMapUtil#e(Context, 起点, 终点, 出行方式) + ty.a(Activity, List, String)#e()",
+                "兜底：mh.f0#a(Activity, double, double, String)（按签名定位，不带起点）",
             ),
         ),
     )

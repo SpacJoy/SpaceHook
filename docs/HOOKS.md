@@ -29,6 +29,7 @@
 | `cloudmusic_no_smartplay_loading` | 网易云音乐 9.6.08 / 9.6.13 | 20 个 dex / 约 18 万类 | ⚠️ 抓 `Dialog#show` 调用栈首定位；经历两次失效（9.6.13 类名漂移 → 已用锚点解决；9.6.13 出现两份实现 → 已改挂上游 `showAIModeLoadingDialog`），**待真机复测** |
 | `alarm_swap_snooze_dismiss` | 时钟 18.28.0 | 3,909 类 | ✅ 真机验证：上滑 → 延迟提醒，按钮 → 关闭闹钟，文案同步 |
 | `alarm_swipe_dismiss_distance` | 时钟 18.28.0 | 3,909 类 | ✅ 真机验证：10% 上滑回弹、64% 上滑放行（阈值 60% 可调） |
+| `boss_map_direct_picker` | BOSS直聘 14.210（1421010） | 28,406 类 | ✅ hook 点已反编译核实，**待真机验证** |
 
 ---
 
@@ -985,7 +986,73 @@ PlanHomePresenter#onPageCreated / #onNewIntent
 
 ---
 
-## 13. 新增 Hook 的模板
+## 13. boss_map_direct_picker —— 地图卡片直接选导航 App ✅（待真机验证）
+
+| 项 | 值 |
+|---|---|
+| 实现类 | `libhook/.../rules/bosszhipin/BossMapDirectPickerHook.kt` |
+| 目标 APK | `D:/Code/Android/APK/Hook/BOSS直聘_14.210.apk`（`versionCode=1421010`） |
+| 反编译产物 | `D:/Code/Android/APK/out/bosszhipin/sources`（28,406 类） |
+
+### 功能
+
+点职位详情里的地图卡片，不再进 BOSS 自带内置地图页，直接弹「用哪个地图导航」的选择框。
+已设置住址时带上「住址 → 公司」的完整路线，与内置页「导航」按钮效果一致。
+
+### 原生流程
+
+```
+点地图卡片 → JobLocationWithMapCtBViewHolder2$b#onClick
+           → 构造 GeekRouteParam（终点坐标 / 地址 / geoId / 住址）
+           → uy.a.a(context, param)
+           → GeekRouteMapActivity.Df(context, param)   ← 打开内置地图页
+           → 用户点「导航」→ GeekRouteMapActivity#Nf()
+           → AMapUtil.e(context, 起点, 终点, "0")      ← 构造地图列表
+           → new ty.a(activity, list, address).e()     ← 弹选择框
+```
+
+改造后在第 4 步拦下，直接走到第 6、7 步。
+
+### hook 点（14.210 反编译核实）
+
+| 位置 | 说明 |
+|---|---|
+| `com.hpbr.bosszhipin.module.mapcompat.act.GeekRouteMapActivity#Df(Context, GeekRouteParam)` | **主 hook 点**。manifest 注册类，Df 是该类唯一的 public static 普通方法（另有一个 synthetic `Tf`） |
+| `AMapUtil#e(Context, 起点, 终点, String)` | 地图列表构造器，返回 `List<AppInfoUtils.AppInfoEntity>` |
+| `ty.a(Activity, List, String)#e()` | 选择弹窗：构造器建 ListView + 「复制地址」footer，「e()」显示 |
+| `mh.f0#a(Activity, double, double, String)` | 兜底直弹入口（不带起点），签名全库唯一 |
+
+### 为什么挂在 `Df` 上
+
+- `GeekRouteMapActivity` 在 AndroidManifest 注册，类名与方法名不会被 R8 改名，是跨版本最稳的锚点；
+- 全库 `GeekRouteMapActivity.Df` 只有 `uy/a.java:17` 一个调用点，而 `uy.a.a(...)` 汇聚 19 个业务入口
+  （职位详情、公司页、聊天、面试、直播、多地址…），挂这一处全覆盖；
+- `GeekRouteParam` 字段全 public，直接读坐标和地址，不用反射猜字段名。
+
+### 两条弹出路径
+
+| 路径 | 效果 | 何时用 |
+|---|---|---|
+| 主路径：自建起点终点 → `AMapUtil.e` → `ty.a` | 高德里有「住址 → 公司」完整路线 | 弹窗类与 `AMapUtil.e` 都定位成功时 |
+| 兜底：`mh.f0#a(activity, lat, lon, name)` | 高德只显示目的地（不算路线） | 主路径任一环节定位失败时 |
+
+两条都失败就 `chain.proceed()` 回退原生跳转 —— 保证不会「点了没反应」。
+
+### 起点（住址）取法
+
+`GeekRouteParam.homeAddress`（`ServerGeekHomeAddressInfoBean`）：
+`status == 1` 且 `latitude/longitude` 非 0 才算有住址；标题用 `poiTitle`，空则「我的地址」。
+无住址时起点传 null，高德退化为只看终点 —— 与内置页分支一致。
+
+### 边界（刻意保留）
+
+- **不覆盖** `WorkLocationReviewActivity`（工作地点复核页）：它自己用 `PackageManager` 查地图 App
+  造列表（`ResolveInfoBean` + `df(list)`），不走 `ty.a`；场景是复核地址，与原需求无关。
+- 内置地图页仍可从其它路径正常进入（如用户主动点进去后返回再操作），只是地图卡片不再跳它。
+
+---
+
+## 14. 新增 Hook 的模板
 
 ```kotlin
 package top.spacejoy.spacehook.libhook.rules.xxx

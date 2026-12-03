@@ -352,6 +352,42 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 
 ## 五、变更日志
 
+### 2026-12-03 新增 `boss_map_direct_picker`（BOSS直聘地图卡片直接选导航 App）
+
+**需求**：BOSS直聘职位详情点地图卡片时，跳过 BOSS 自带的中转地图页，直接弹出「用哪个地图导航」的选择框。
+
+**探测链路**：真机 `versionName=14.210 / versionCode=1421010` → `adb pull` 出 APK
+（`D:/Code/Android/APK/Hook/BOSS直聘_14.210.apk`，140 MB）→ jadx 1.5.6 CLI 全量反编译
+（`D:/Code/Android/APK/out/bosszhipin/sources`，28,406 类）→ 从「复制地址」字符串反查定位到弹窗实现。
+
+**hook 点**：`GeekRouteMapActivity#Df(Context, GeekRouteParam)`。
+
+选它的理由是**收口**：全库 `Df` 只有一个调用点 `uy/a.java:17`，而 `uy.a.a(...)` 被 19 个业务入口调用
+（职位详情 / 公司页 / 聊天 / 面试 / 直播 / 多地址…），挂这一处覆盖全部；且 `GeekRouteMapActivity`
+是 AndroidManifest 注册类，类名与方法名不会被 R8 改名。
+
+**改动**：
+
+| 文件 | 改动 |
+|---|---|
+| `libhook/.../rules/bosszhipin/BossMapDirectPickerHook.kt` | **新增**。拦截 `Df`，读 `GeekRouteParam` 的 `latitude/longitude/targetAddress/analyticParams.geoId` 与 `homeAddress`（`status==1` 时取起点坐标 + `poiTitle`），反射 `AMapUtil.e(...)` 拿地图列表后构造 `ty.a` 弹窗并 `e()` 显示，返回 `null` 跳过原跳转 |
+| `libhook/.../base/HookRegistry.kt` | import + `"boss_map_direct_picker" to { BossMapDirectPickerHook() }` |
+| `common/.../HookCatalog.kt` | 新增 TargetApp「BOSS直聘」+ HookMeta（category `BOSSZHIPIN`，默认开启） |
+| `common/.../HookMeta.kt` | `HookCategory` 新增 `BOSSZHIPIN("BOSS直聘")` |
+| `libhook/src/main/resources/META-INF/xposed/scope.list` | 加 `com.hpbr.bosszhipin` |
+| `docs/HOOKS.md` | 第 13 节改为「新增 Hook 的模板」，新功能作为新的第 13 节写入 |
+
+**降级策略**（保证不会「点了没反应」）：
+
+1. 主路径：自建起点 + 终点 → `AMapUtil.e` → `ty.a` 弹窗（带完整路线）；
+2. 兜底：`mh.f0#a(activity, lat, lon, name)`（BOSS 面试地图页自己在用的直弹入口，不带起点）；
+3. 都没命中 → `chain.proceed()` 走原生内置地图页，并在日志与 `failedAnchors` 里报出缺哪一环。
+
+**刻意不覆盖**：`WorkLocationReviewActivity`（工作地点复核页）自己用 `PackageManager` 造列表
+（`ResolveInfoBean` + `df(list)`），不走 `ty.a`，场景无关。
+
+**状态**：编译通过，待真机验证。
+
 ### 2026-12-03 `status_bar_meter` 电流自动切换 mA / A
 
 **需求**：电流不再固定 mA —— 不足阈值用 mA 且不带小数，达到阈值用 A 并保留小数位；阈值可在 99 / 999 mA 之间选。

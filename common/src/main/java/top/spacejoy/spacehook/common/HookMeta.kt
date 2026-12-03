@@ -64,6 +64,7 @@ enum class HookCategory(val displayName: String) {
     NETWORK_DISK("网盘"),
     DOUYIN("抖音"),
     AMAP("高德地图"),
+    BOSSZHIPIN("BOSS直聘"),
     OTHER("其他"),
 }
 
