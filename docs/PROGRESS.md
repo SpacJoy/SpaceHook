@@ -32,6 +32,8 @@
 | 21 | 时钟闹钟操作 `alarm_swap_snooze_dismiss` / `alarm_swipe_dismiss_distance` | ✅ 完成 | 两个独立开关：①交换「上滑关闭」与「点击延迟提醒」（文案同步：按钮→「关闭闹钟」、底部→「滑动延迟提醒」）②加长上滑距离（阈值 30~90% 可调，默认 60%，并禁用快速一甩通道）。真机验证：按钮关闭、上滑延迟（排到 1 分钟后）、10% 回弹、64% 放行 |
 | 22 | 录音机 `disable_list_autoplay` | ❌ 已移除 | 2026-11-08 按需求完整删除：hook 实现 / `HookRegistry` 映射与 import / `HookCatalog` 的 `HookMeta` 与「录音机」`TargetApp` / `scope.list` 的 `com.android.soundrecorder` 行 / 文档全部同步。`HookCategory.SOUND_RECORDER` 保留待后续功能挂入。**移除原因**：录音机升到 8.1.10 后混淆名漂移（`N#z` 已不在该类），且 8.1.10 原生只在「AI 搜索分片」路径才 `playback_auto=true`，普通点击本就不自动播放，功能已无必要 |
 | 23 | 小窗帧率上限 `freeform_fps_limit` | ❌ 已移除 | 2026-11-22 按需求完整删除：hook 实现（`rules/system/` 目录一并删）/ `HookRegistry` 映射、import 与分组注释 / `HookCatalog` 的 `HookMeta` 与「系统框架」`TargetApp` / `scope.list` 的 `system` 行（并把误改的引号格式还原）/ 文档全部同步。`HookCategory.SYSTEM_FRAMEWORK` 保留待后续功能挂入。**移除原因**：只压整屏刷新率上限无法根治小窗发热——小说类窗口静止时 app 本就不出帧，发热来自合成器每帧重算的模糊/阴影层；真要精细控制得改 `WindowState.mFrameRateVote`，收益也不覆盖主要场景，用户判定不值得留 |
+| 24 | 游戏帧率锁定 `joyose_fps_lock` | ⚠️ 待真机验证 | Hook Joyose 2.5.38（`com.xiaomi.joyose`，`/system/app/Joyose`）的 5 个帧率落点：广播出口 `k#a(String,int,Context)`、上游 `k#m(Context,String,int)`、`/data/system/mcd/df` 双写通道 `w#h` / `w#i`、外部 Binder 入口 `regulateGameFpsByMiFT(String,int)`。只改帧率、不动 CPU/GPU，靠「Joyose 下发值覆盖 PowerKeeper 的 DisplayModeSpecs」抵消内核 `display-fps` 冷却设备的降帧。新增 `HookCategory.GAME_PERFORMANCE`（平铺展示，不改 UI）+ 「Joyose」`TargetApp`（SYSTEM）+ `scope.list` 的 `com.xiaomi.joyose`。构建通过、已覆盖安装，**待真机验证** |
+| 25 | 全局刷新率锁定 `powerkeeper_fps_lock` | ⚠️ 待真机验证 | Hook 电量和性能 4.2.00（`com.miui.powerkeeper`，`/system_ext/app/PowerKeeper`）的 `DisplayFrameSetting` 7 个点：主收口 `setScreenEffect(String,int,int)`、下游 `setScreenEffectInternal(int,int,String)`、场景引擎 `applyFpsViaPowerkeeper(int)`、温控入口 `setScreenEffect(int,int)`、异步 `setFpsAync` 两个重载、用户上限 `getUserFps()`。Joyose 只管游戏且发完广播就撒手，真正改显示器刷新率的是 PowerKeeper，所以全局锁帧必须挂这里。新增「电量和性能」`TargetApp`（SYSTEM）+ `scope.list` 的 `com.miui.powerkeeper`（现 9 行）。构建通过、已覆盖安装，**待真机验证** |
 
 ---
 
@@ -351,6 +353,255 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 ---
 
 ## 五、变更日志
+
+### 2026-12-04 `status_bar_meter` 页面上的配置全部实时生效（垂直偏移、固定宽度、左右外边距）
+
+`applyStyle()` 对槽位视图是**提前 return** 的：只转发字号、字重、对齐三项，垂直偏移、固定宽度、
+左右外边距从来没落到槽位视图上。而 `MeterSlot.write()` 每秒还会把 `translationY` 归零
+（那是为了抵消原生 `updateResources$15()` 写的负偏移），所以就算哪条路径设过偏移也会被抹掉。
+
+修法是把这三项做成槽位自己的盒子样式通道 `MeterSlot.applyBox(fixedWidthDp, verticalOffsetDp)`：
+- **作用对象是槽位视图本身**（容器的直接子 View），不是内部 TextView。`minimumWidth` 只有设在
+  直接子 View 上才参与 `MiuiStatusIconContainer` 的排布；`translationY` 放在内部框上会被
+  `resetTranslationY()` 常驻归零。
+- 左右外边距并进 padding：槽位用不了 `layoutParams` margin（容器的 `onLayout` 不读它，
+  只按「子 View 宽度 + padding」累加 `translationX` 排位置），所以「左/右空隙」与「左/右外边距」
+  合并成同一个 padding 值。
+- padding 也改由 `applyBox` 每秒重写（原来只在 `attachTo` 里写一次），否则改空隙要等状态栏重建才生效。
+- 符号沿用网速那条：`translationY = -dp(verticalOffsetDp)`，同一个设置项在两处挪的方向一致。
+
+已确认系统侧不会覆盖：`MiuiStatusIconContainer` 全文没有任何 `setTranslationY` 调用，
+只 `childAt.layout(0, y, w, h)` 摆垂直位置，`translationY` 完全由我们控制。
+
+### 2026-12-04 `status_bar_speed` 字号/排布改完即生效，不用重启 SystemUI
+
+网速显示在原生 `NetworkSpeedView` 上，它的字号、字重、对齐、边距只在三种时机被套用：视图创建
+（`onViewReady`）、系统改字号或主题（`STYLE_REFRESH_METHODS`）、原生 `updateResources` 之后。
+用户在设置里拨字号这三个都不会发生，所以只能重启 SystemUI 才看到变化。功耗仪表没这问题——它走独立槽位，
+每秒刷新时都会重新写一次字号。
+
+修法：tick 里每次刷新前对一次「样式指纹」（字号、字重、对齐、固定宽度、左右边距、垂直偏移、排布），
+变了才对每个原生视图重跑 `applyStyle`。
+
+关键是**指纹一轮只比一次、放在视图循环外面**：`applyStyle` 结束会把指纹更新成新值，如果放在循环里逐个
+视图判断，第一个视图套完指纹就变了，后面的视图会被当成「没变」跳过。
+
+也不能无条件每秒 `applyStyle`：`setTextSize` / `layoutParams` / `translationY` 每一步都触发
+`requestLayout`，每秒来一遍等于让状态栏持续重排。
+
+### 2026-12-04 网速「转 MB 阈值」可选 + `logd` 全项目统一受调试模式控制
+
+**一、网速转 MB 的阈值做成设置项**
+
+`status_bar_speed` 原来写死 `kb >= 1024.0` 才换 MB，于是 900 多 KB 时状态栏上挂的是一串三位数
+加小数点的 `984.3KB/s`，比换成 `0.96MB/s` 宽得多。现在阈值可调（`UnitThresholdKb`）：
+- `StatusBarSpeedHook` 的 `rateParts()` 判据改成 `kb > unitThresholdKb`
+  （`unit_threshold_kb` → `DEFAULT_UNIT_THRESHOLD_KB = 1023`），1023 表示「攒满 1MB 才换」，
+  这样 999KB 不会被抹成 `1.0MB` 误导人。
+- 新增配置项「转 MB 阈值」，三个档位：`大于 99 KB` / `大于 999 KB` / `满 1 MB`（默认），
+  与电流的「电流转 A 阈值」是同一套 UI 形态。
+
+**二、`logd` 收进调试模式**
+
+上一版只把状态栏仪表的诊断收进 `XLog.verbose`，其余 12 个 Hook 的 `logd` 仍无条件输出。这次把门放到
+`BaseHook.logd` 这一处：`if (XLog.verbose) XLog.d(message, id)`。全项目 82 处 `logd` 调用因此一并
+只在调试模式打开时执行，各 Hook 不用逐个改。
+
+`log`（`XLog.i`）与 `logw` / `loge` 不受影响：前者是每次装载一条的「已挂载」信息，后两者是故障信号。
+
+`XLog.verbose` 的注释也一并改准：它原来写的是「是否输出调用栈」，实际语义早就变成了「详细日志总开关」。
+
+### 2026-12-04 状态栏仪表诊断日志收进「调试模式」开关
+
+`status_bar_meter` / `status_bar_speed` 共用的 `StatusBarMeterHookBase` 里有一批排查期留下的诊断输出：
+`dumpView`（反射读字段拼结构串）、`dumpChain`（向上走 6 层父容器）、槽位心跳（实时格式化网速/功耗）、
+组装诊断、可见性桥、重复视图摘除等。这些本来只在排查时有用，却每次刷新都跑，白付 CPU。
+
+现在全部收进设置页的「调试模式」（`HookPrefs.DEBUG_MODE` → `XLog.verbose`）：
+- `StatusBarMeterHookBase` 新增 `private val verbose get() = XLog.verbose`；`dumpView` / `dumpChain` 首行
+  早退，调用方不用再自己判断；心跳、组装诊断、可见性桥、槽位写入、容器改竖排、重复视图摘除、承载视图归位
+  逐处加 `verbose` 前置条件。
+- `StatusBarMeterHook` 的「槽位诊断」同样受 `XLog.verbose` 控制。
+
+**故障信号不受影响**：`logw` / `loge` 那几条（`仪表槽位挂载失败`、`仪表文本为空`、`槽位行数被外部改动，已修复`、
+`槽位被图标黑名单隐藏，已恢复`、`未找到 visibility bridge`、`容器改竖排失败` 等）保持常亮 —— 它们是出问题时
+唯一的线索，不能跟着调试模式一起静音。
+
+`verbose` 是 getter，用户在设置里拨开关后下一次刷新就生效，不用重启 SystemUI。
+
+### 2026-12-04 `status_bar_speed` 小数位按单位分流 + 仪表重建后即时补挂
+
+**改动一：KB 取整、MB 才带小数**
+
+`StatusBarSpeedHook.rateParts()` 原来 KB 和 MB 共用同一个 `decimals`，于是状态栏上
+常态显示的都是 `12.3KB` 这种带小数、宽度又不固定的形式。现在按单位分流：
+KB 段 `MeterReader.fmt(kb, 0)` 恒取整，MB 段 `fmt(kb / 1024.0, maxOf(decimals, 1))`，
+小数位只作用于 MB，且至少 1 位（否则 1.5MB 会被抹成 `2MB`）。
+与仪表电流那条「低于阈值用 mA 取整、达到阈值换 A 带小数」（`MeterReader.currentDisplay`）同一套思路。
+
+`HookCatalog` 里网速「小数位数」的 summary 同步改成「只对 MB 生效；KB 一律取整」。
+
+**改动二：解锁 / 收起控制中心后仪表晚约 1 秒才出现**
+
+状态栏重建（解锁、下拉控制中心再取消或收起）走的是 `IconManager.destroy()`
+（`com/android/systemui/statusbar/phone/ui/IconManager.java:206-208`），
+它只有一句 `mGroup.removeAllViews()` —— **容器实例还在，所有子 View 被清空**，
+我们 `addView` 到末尾的仪表槽位跟着一起没了。原实现只能等下一次定时刷新
+（`StatusBarMeterState.refreshMs()`，默认 1000ms）重新 `ensure` 才挂回来，
+中间那段时间网速照常刷新、仪表位置空着，等它挂回来时容器又按「新加入的子 View」
+（`MiuiStatusIconContainer.onViewAdded()` 建 `NewStatusIconState` 时置 `justAdded = true`）
+给它补了一段 APPEAR 动画 —— 于是就有了「先让位、一秒后才带着出现动画冒出来」。
+
+现在的做法：
+
+1. `StatusBarMeterHookBase` 新增 `hookContainer()`，hook `MiuiStatusIconContainer.onLayout`，
+   在 `chain.proceed()` 之后调 `MeterSlot.reattachIfMissing(this)`，把补挂延迟从
+   「一个刷新周期」压到「一帧」。
+2. `MeterSlot.reattachIfMissing(container)` 只补挂到 **上次记下的那个容器**
+   （`knownContainer() === container`）——同名容器还有控制中心、息屏各一份，
+   挂错就跑到不该出现的位置去。`addView` 推到 `post {}` 里，避开 layout 期间
+   直接改子视图触发的 requestLayout 递归。
+3. `MeterSlot.setHasContent()` / `hasContent`：记下「这次摘掉是因为没内容」还是
+   「被外人清空」。只有有内容时才补挂，否则「仅充电时」没插电的槽位会被容器重建
+   反复挂回来、带着旧文本复活。
+4. `MeterSlot.missingFrom(container)` 判定「这个容器布局完了、但槽位不在里面」。
+   **刻意不看容器身份**：最早那版用 `knownContainer() === container` 比对，状态栏
+   重建后容器换新实例、比对不上，整条补挂就失效了（真机复现：仍然晚 1 秒）。
+   现在只看槽位自己 —— 掉出来了、或者留在已不可见的旧容器上才算缺失；
+   还挂在能看见的容器里就不动它（控制中心、息屏的容器布局时不该把槽位抢走）。
+5. `StatusBarMeterHookBase.refreshSlotIn(container)`：补挂的锚点**从这个容器现找**
+   （遍历 childCount 找 `CLS_VIEW` 的第一个非槽位实例）。不能用
+   `StatusBarMeterState.liveViews()` —— 重建后登记表里全是旧实例，它们的 parent
+   指不回新容器，按登记表找会再一次错过。
+
+补挂回来的槽位会像原生图标一样播一次 APPEAR（容器 `onViewAdded()` 会给新子 View 置
+`justAdded = true`），这是**预期行为** —— 原生网速视图同样被 `removeAllViews()` 清掉再
+`addView` 回来，也走这条动画。两者现在同一帧回来、动画一起播，观感一致；
+原来那种「先让位、一秒后才冒出来」的错位没有了。
+
+**改动文件**：`libhook/.../rules/systemui/StatusBarSpeedHook.kt`、
+`libhook/.../rules/systemui/meter/MeterSlot.kt`、
+`libhook/.../rules/systemui/meter/StatusBarMeterHookBase.kt`、
+`common/.../HookCatalog.kt`。
+
+**验证**：`gradle --no-daemon :app:assembleDebug` → `BUILD SUCCESSFUL`（36s），已覆盖安装。
+
+### 2026-12-04 修复 `status_bar_meter`「仅充电时显示」留空白
+
+**现象**：显示时机设为「仅充电时」，没插电时状态栏仪表的位置留一段看得见的空白，
+重启 SystemUI 也不消失（与上一条的「消失」是两回事）。
+
+**根因**：`StatusBarMeterHook.render()` 在没插电时返回 `slots.map { "" }`（4 个空串），
+只为「保持下标 = 槽位」的对应关系。空串经 `composeSlot()` 后 `parts.none { it.isNotEmpty() }`
+判为 `""`，但 `refreshSlot()` 只在 `text == null` 时 return，空串照样往下走 → 槽位视图仍挂在容器里，
+文本为空。而容器按 `NetworkSpeedView.getNetworkSpeedWidth()` 摆位置，该函数在
+「`getWidth() == paddingStart + paddingEnd`」时返回 `mEmptyWidth`（原生空文本 `"0.00 "` / `"KB/s "`
+量的宽度），于是空槽位占着一段真实宽度 —— 屏幕上就是一块空白。重启 SystemUI 只是重新走一遍同样的流程。
+
+**修复**：
+
+1. `StatusBarMeterHook.render()`：没插电时返回 `emptyList()` 而不是 4 个空串。
+2. `StatusBarMeterHookBase.refreshSlot()`：先算文本再决定要不要挂载；
+   `text.isBlank()` 时 `MeterSlot.detach()` 把槽位从容器摘掉（插电后 tick 会自动重新 `ensure` 挂回来），
+   不再留空视图。顺带删掉了后面那段重复的 `composeSlot()` 调用。
+3. `HookCatalog` 里该参数的 summary 从「会在没插电时整段留空，把原生网速一起顶掉」
+   改为「没插电就整个隐藏，不留空白」（旧文案描述的是修前的行为）。
+
+**改动文件**：`libhook/.../rules/systemui/StatusBarMeterHook.kt`、
+`libhook/.../rules/systemui/meter/StatusBarMeterHookBase.kt`、
+`common/.../HookCatalog.kt`。
+
+**验证**：`gradle --no-daemon :app:assembleDebug` → `BUILD SUCCESSFUL`，已覆盖安装。
+真机确认当前 `AC powered: false / USB powered: false`（正是出问题时的状态），可直接观察。
+
+### 2026-12-04 修复 `status_bar_meter` 用一段时间后仪表整个消失（只能重启 SystemUI）
+
+**现象**：正常使用一两个小时后，状态栏的功耗 / 温度 / 网速会整个消失，原地变成一个蓝牙图标；
+下拉控制中心的动画里却是正常的，只有重启系统界面才恢复。
+
+**现场取证**（真机日志 364 条槽位心跳，12 次翻转）：翻转前后 `附着=true 宽=141~163 高=65
+行数=2 单行=false 位移Y=0.0 下标=32` 全部恒定，**只有 `可见` 在 true/false 之间跳**。
+说明视图还在容器里、尺寸也对，是 `isShown()==false`（自身或祖先 INVISIBLE/GONE），
+不是被 `removeView`、不是宽度被压成 0、也不是 `maxLines` 被改（那是 2026-10-29 修过的老问题）。
+`uiautomator dump` 只 dump 前台应用窗口树，看不到 SystemUI 状态栏；日志里翻转前后全是其它模块的
+噪音，系统隐藏这个视图时不留任何日志。
+
+**根因**：`StatusBarIconControllerImpl.refreshIconGroup()` 会遍历图标容器里**每一个**子 View 调
+`setBlocked(黑名单.contains(getSlot()))`。槽位是反射 new 出来的 `NetworkSpeedView` 实例，
+`getSlot()` 继承返回常量 `"network_speed"`，而这个名字在 `MiuiIconManagerUtils.MINI_RIGHT_BLOCK_LIST`
+（极简模式名单）以及外部可写的隐藏名单（`mIconHideList` / `statusBarIconShow`，
+`HomeStatusBarIconBlockListBinder` 可通过 binder 修改）里都有。命中后链条是：
+
+```
+setBlocked(true) → updateVisibility() → setRemove(true) → requestLayout()
+  → MiuiStatusIconContainer.onLayout: getRemoveFlag() 分支跳过排布
+  → 落地阶段 performRemove() → NetworkSpeedView.setVisibility(GONE)
+  → removeFlag 常真：setVisibleState() 与 updateVisibility() 双双 early-return
+```
+
+一旦落到这里就没有任何事件能把它拉回来 —— 必须重启 SystemUI。而 `removeFlag` 还会让
+`applyToView()` 在 `gone` 处整段早退，样式、alpha、位置全部失效，所以下拉栏动画里也只剩图标。
+真机上 `pc_security_center_extreme_mode_enter=0`、`icon_blacklist` / `status_bar_icons_*` 均为 null，
+说明当前不是极简模式触发，但这条路随时可能被外部名单命中，不能留着。
+
+**修复（三层）**：
+
+1. **改身份**：新增 `replace(clazz, "getSlot")`，槽位自己回 `MeterSlot.SLOT_NAME = "spacehook_meter"`，
+   原生实例照旧 `chain.proceed()`。从源头脱离所有按 slot 名判定的黑名单。
+   （这个常量早就定义在 `MeterSlot` 里并注释了「刻意避开 network_speed」，但一直没接线。）
+2. **自愈**：新增 `MeterSlot.repairVisibility()`，在 tick 里与 `repairIfBroken()` 并列调用。
+   只在「父容器可见、自己不可见」时动手（息屏 / 下拉栏挡着时不抢），三样一起清：
+   `mBlocked=false`、`mHelper.removeFlag=false`、`visibility=VISIBLE`，再 `requestLayout()`。
+   只清 visibility 不够——`removeFlag` 仍在时下一次 `onLayout` 会再隐藏一遍。
+3. **留痕**：修过时打一条 warn「槽位被图标黑名单隐藏，已恢复：行数=… 宽=…」（复用 `repairDiagLeft` 计数）。
+
+**改动文件**：
+
+- `libhook/.../rules/systemui/meter/MeterSlot.kt`：新增 `repairVisibility()`
+- `libhook/.../rules/systemui/meter/StatusBarMeterHookBase.kt`：`hookView()` 新增 `getSlot` hook；tick 新增自愈调用与 warn 日志
+
+**验证**：`gradle --no-daemon :app:assembleDebug` → `BUILD SUCCESSFUL`（12.7 MB），
+已 `adb install -r -t` 覆盖安装到 `192.168.31.5:5555`。功能效果待用户长时间使用观察
+（关键是看日志里有没有「槽位被图标黑名单隐藏，已恢复」，有就说明命中了旧路径但被救回来了）。
+
+### 2026-12-03 新增 `amap_hide_car_tab`（高德隐藏「驾车」出行方式入口）
+
+**需求**：高德地图里没有车，不想每次都在出行方式标签栏看到「驾车」，希望能关掉它。
+
+**探测链路**：真机 `com.autonavi.minimap` 实际版本 `17.05.0.2005 / 170500`（本地素材是 17.01.0.2012，已过期）
+→ `adb pull` 出 180 MB 的 base.apk → jadx CLI 全量反编译到 `D:/Code/Android/APK/out/amap1705/sources`（46,162 类）
+→ 从 `RouteType` 枚举（`@HostKeep` 非混淆）反查标签栏数据源。
+
+**hook 点及选择理由**：
+
+| # | 目标 | 位置 | 理由 |
+|---|---|---|---|
+| 1 | `RouteInputViewContainer#setRouteTypes(List<RouteType>, int)` | `RouteInputViewContainer.java:1219` | 三个调用点全汇聚，且工具栏列表也读同一份 `mRouteTypes` |
+| 2 | `RouteInputViewContainer#getCurrentType()` | `:914` | 判断当前是否停在驾车，决定要不要切走 |
+| 3 | `RouteInputViewContainer#selectTab(RouteType)` | `:1077` | 过滤后当前 tab 消失时切到第一个可用方式 |
+
+**否决的方案**：改 `CarPlanHomeUIServiceImpl#tabVisible()` 返回 false。
+因为 `TabSequenceAdapter.a(RouteType)`（`TabSequenceAdapter.java:74-84`）在 `tabVisible() == false` 时
+**返回 `RouteType.CAR`**，让驾车不可见反而会把别的 tab 顶成驾车，语义完全反了。
+
+**改动清单**：
+
+| 文件 | 改动 |
+|---|---|
+| `libhook/.../rules/amap/AmapHideCarTabHook.kt` | 新增（135 行），过滤 + 切 tab |
+| `libhook/.../base/HookRegistry.kt` | 加 import + `"amap_hide_car_tab" to { AmapHideCarTabHook() }` |
+| `common/.../HookCatalog.kt` | 加 `HookMeta`（无参数，`defaultEnabled = false`） |
+| `docs/HOOKS.md` | 总览表加一行 + 新增第 14 节（模板顺延为 15） |
+| `docs/PROGRESS.md` | 本条 |
+
+**实现细节**：
+- `RouteType` 是 `@HostKeep` 非混淆枚举，`CAR` 常量名可直接用 `getEnumConstant(...)` 取，不需要结构推断。
+- `chain.getArg(0)` 拿到列表后 `filterNot { it === car }`，再用 `chain.proceed(arrayOf(filtered, chain.getArg(1)))` 换整个参数数组（API 102 的 args 只读）。
+- 过滤后为空 → 放弃过滤并 `logw`，高德对空列表是 `if (size() == 0) return`，退回原样比清空安全。
+- 过滤后当前 tab 是驾车 → `(container as? View)?.post { selectTab(第一个可用方式) }`，
+  因为 `RouteZoomTabView#setSelectTab(int)` 对 `-1` 是直接 return，不会自动兜底。
+
+**状态**：编译通过，已覆盖安装（`adb install -r -t` → Success），**待真机验证**（需手动打开该 Hook 开关后重启高德）。
 
 ### 2026-12-03 新增 `boss_map_direct_picker`（BOSS直聘地图卡片直接选导航 App）
 

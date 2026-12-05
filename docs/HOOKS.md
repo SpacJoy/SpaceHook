@@ -1,8 +1,8 @@
 # Hook 功能清单与 hook 点定位表
 
-> **复核状态**：当前共 13 个 Hook；其中 12 个已单独成节并实测验证（2026-09-26 ~ 2026-10-17），
-> `mini_heads_up` 尚未补章节。
-> `disable_list_autoplay`（录音列表点击不自动播放）已于 2026-11-08 按需求移除，详见 `PROGRESS.md`。
+> **复核状态**：当前共 17 个 Hook；其中 16 个已单独成节（`mini_heads_up` 尚未补章节）。
+> `disable_list_autoplay`（录音列表点击不自动播放）已于 2026-11-08 按需求移除，
+> `freeform_fps_limit`（小窗帧率上限）已于 2026-11-22 移除，详见 `PROGRESS.md`。
 > 工具链路：`jadx-headless-mcp-v2`（32 个 MCP 工具）+ jadx CLI 全量反编译
 > （jadx-ai-mcp 插件已弃用；jadx-GUI 不再打开，all.jar 仅 CLI 模式）；
 > 抖音（55 个 dex）改用 `dexdump`（build-tools 36.1.0）按 class_defs 逐类验证。
@@ -30,6 +30,9 @@
 | `alarm_swap_snooze_dismiss` | 时钟 18.28.0 | 3,909 类 | ✅ 真机验证：上滑 → 延迟提醒，按钮 → 关闭闹钟，文案同步 |
 | `alarm_swipe_dismiss_distance` | 时钟 18.28.0 | 3,909 类 | ✅ 真机验证：10% 上滑回弹、64% 上滑放行（阈值 60% 可调） |
 | `boss_map_direct_picker` | BOSS直聘 14.210（1421010） | 28,406 类 | ✅ hook 点已反编译核实，**待真机验证** |
+| `amap_hide_car_tab` | 高德地图 17.05.0.2005（170500） | 46,162 类 | ✅ hook 点已反编译核实，**待真机验证** |
+| `joyose_fps_lock` | Joyose 2.5.38（538，`/system/app/Joyose`） | 1,060 个类 | ✅ 5 个 hook 点全部反编译核实，构建通过并已装机，**待真机验证** |
+| `powerkeeper_fps_lock` | 电量和性能 4.2.00（40200，`/system_ext/app/PowerKeeper`） | 2,627 个类 | ✅ 7 个 hook 点全部反编译核实，构建通过并已装机，**待真机验证** |
 
 ---
 
@@ -1038,6 +1041,24 @@ PlanHomePresenter#onPageCreated / #onNewIntent
 
 两条都失败就 `chain.proceed()` 回退原生跳转 —— 保证不会「点了没反应」。
 
+### 出行方式（`t=` 参数）
+
+BOSS 拼高德链接时把出行方式填在 `amapuri://route/plan/?…&t=` 上，而 BOSS 自己传的是 `"0"`。
+高德里 `t=0` 就是**驾车** —— 最初版本沿用了这个值，结果是每次跳过去都直接出开车方案。
+
+内置页 `GeekRouteMapActivity#Nf()` 的映射（`selectType` → `t`）：`1 → "1"` 公交、`2 → "3"` 骑行、
+`4 → "2"` 步行，其余都落到 `"0"` 驾车。
+
+本 Hook 改成参数 `mode` 控制，只给步行 / 公共交通 / 骑行三项，**不提供驾车**：
+
+| 配置值 | 标签 | 传给高德的 `t` |
+|---|---|---|
+| 1 | 步行 | `"2"` |
+| 2 | 公共交通（默认） | `"1"` |
+| 3 | 骑行 | `"3"` |
+
+兜底路径 `mh.f0#a(...)` 内部硬编码 `"0"`，改不了；只在主路径失效时才会走到。
+
 ### 起点（住址）取法
 
 `GeekRouteParam.homeAddress`（`ServerGeekHomeAddressInfoBean`）：
@@ -1052,7 +1073,211 @@ PlanHomePresenter#onPageCreated / #onNewIntent
 
 ---
 
-## 14. 新增 Hook 的模板
+## 14. amap_hide_car_tab —— 高德隐藏「驾车」出行方式 ✅（待真机验证）
+
+| 项 | 值 |
+|---|---|
+| 实现类 | `libhook/.../rules/amap/AmapHideCarTabHook.kt` |
+| 目标 APK | `D:/Code/Android/APK/Hook/高德地图_17.05.0.2005.apk`（versionCode 170500） |
+| 反编译产物 | `D:/Code/Android/APK/out/amap1705/sources`（46,162 类） |
+| 默认状态 | 关闭（`defaultEnabled = false`），用户手动打开 |
+
+### 功能
+
+把「驾车」从路线页顶部的出行方式标签栏里去掉，只留公交 / 步行 / 骑行等。
+只改 UI 列表，不动路线算法，也不改云端推荐。
+
+### hook 点（17.05.0.2005 反编译核实）
+
+| # | 目标 | 实测位置 | 结论 |
+|---|---|---|---|
+| 1 | `RouteInputViewContainer#setRouteTypes(List<RouteType>, int)` | `com/amap/bundle/planhome/view/RouteInputViewContainer.java:1219` | ✅ 三个调用点全部汇聚于此 |
+| 2 | `RouteInputViewContainer#getCurrentType()` | `:914` | 判断当前是否停在驾车 |
+| 3 | `RouteInputViewContainer#selectTab(RouteType)` | `:1077` | 当前是驾车时切走 |
+
+`setRouteTypes` 的三个调用点：`RouteInputViewContainer.java:238`（工具栏 DIY 改 tab）、
+`PlanHomePresenter.java:736`（`A(int, List)`）、`PlanHomePresenter.java:1378`。
+`PlanHomePresenter#A` 又由 `:1265`（`initView`）与 `:1860`（`r(2)`）驱动 —— 也就是说
+「进入路线页」「切换起终点」「工具栏改顺序」都走这一个方法。
+
+### 为什么挂 `setRouteTypes` 而不是 `tabVisible()`
+
+`PlanHomeModeFactory` 里每个出行方式有一个 `IPlanHomeUIService` 实现，
+`CarPlanHomeUIServiceImpl#tabVisible()` 看着像「是否显示」的开关，但：
+
+- `TabSequenceAdapter#d(TabSequenceParam)`（`com/amap/bundle/planhome/common/TabSequenceAdapter.java:206`）
+  用它只是决定**候选白名单**；
+- 而 `TabSequenceAdapter.a(RouteType)`（`:74-84`）在 `tabVisible() == false` 时**返回 `RouteType.CAR`**
+  —— 让驾车不可见，反而会让别的 tab 被顶成「驾车」。
+
+所以只能在下游、UI 真正拿到列表的那一步做过滤。
+
+### 实现要点
+
+```kotlin
+val original = chain.getArg(0) as? List<*> ?: return chain.proceed()
+val filtered = original.filterNot { it === car }     // car = RouteType.CAR 枚举常量
+chain.proceed(arrayOf(filtered, chain.getArg(1)))    // args 只读，必须换整个数组
+```
+
+- `RouteType` 是 `@HostKeep` 非混淆枚举（`com.autonavi.bundle.routecommon.model.RouteType`），
+  `CAR` 常量名可以直接用，不需要结构推断。
+- 过滤后列表为空时**放弃过滤**并打 warn —— 高德会 `if (list.size() == 0) return`，把标签栏清空只会更糟。
+- 过滤后如果当前 tab 正好是驾车（`getCurrentType() === CAR`），`post {}` 里调一次
+  `selectTab(第一个可用方式)` 切走，避免「没有选中项」；`RouteZoomTabView#getTabIndex` 对找不到的
+  类型返回 `-1`，而 `setSelectTab(-1)` 是直接 return，不会自动兜底，所以这步必须自己做。
+
+### 边界（刻意保留）
+
+- **只影响标签栏显示**：右上角工具栏的出行方式列表读的是同一份 `getCurrentTypes()`，
+  所以会同步消失；但已保存的「上次用的出行方式」偏好仍在，从其它入口（如外部 deeplink 直接带 `t=0`）
+  进来仍可能落在驾车方案上 —— 本 Hook 会在列表渲染后切走，但首帧可能闪一下。
+- 不改 `RouteType` 枚举本身，其它功能（货车、新能源、打车等）不受影响。
+
+---
+
+## 15. joyose_fps_lock —— 锁定游戏帧率（无视温控 / 云控降帧）
+
+| 项 | 值 |
+|---|---|
+| 实现类 | `libhook/.../rules/joyose/JoyoseFpsLockHook.kt` |
+| 目标 APK | `D:/Code/Android/APK/Hook/Joyose_2.5.38.apk`（2.5.38 / versionCode 538，真机 `/system/app/Joyose/Joyose.apk` 提取） |
+| 目标进程 | `com.xiaomi.joyose`（主进程） |
+| 反编译产物 | `D:/Code/Android/APK/out/joyose`（jadx 1.5.6 CLI，1,060 个类） |
+| 复核结论 | 5 个 hook 点签名全部核实；构建通过、已装机，**待真机验证** |
+
+### 为什么锁 Joyose 就能无视温控降帧
+
+HyperOS 的降帧有两条完全独立的链路：
+
+1. **内核侧**（mi_thermald + `xo-therm` 冷却设备 `display-fps`）—— 直接写
+   `/sys/class/thermal/cooling_device31/cur_state` 压刷新率上限；
+2. **软件侧**（Joyose）—— 看云控参数、电量、温度、游戏负载，算出目标帧率后
+   通过广播 + `/data/system/mcd/df` 通知 PowerKeeper 改 `DisplayModeSpecs`。
+
+**Joyose 是「往上抬」的那一方**，内核是「往下压」的那一方。PowerKeeper 收到 Joyose
+的覆盖请求时会以 Joyose 的下发值为准重新设置 DisplayModeSpecs，所以把 Joyose 的下发值
+钉死，内核那边压下来的刷新率会被重新抬回去 —— 这正是「不动内核、不改温控」也能锁帧的原因。
+
+代价是温度真的高到内核保护阈值（`xo-therm` trip4 = 90℃）时，内核仍会强制降频/限流，
+只是屏幕不再跟着掉帧。功能说明里写清了这一点。
+
+### 帧率链路（反编译核实）
+
+```
+游戏前台 → control.j#b0 / JoyoseManagerNative#regulateGameFpsByMiFT
+  → k.s / k.q / k.r   写静态 map（targetFps / limitFps / sceneId）
+    → k.n(Context, pkg, enforce)   总算入口
+        · g0.G2(ctx).b4() / a4() / I2() / H2()  ← 云控允许档位
+        · Math.min(targetFps, limitFps, 上限)
+      → k.m(Context, pkg, fps)    主线程 postDelayed(10ms)
+        → k.a(pkg, fps, ctx)   ★ 唯一出口
+            Intent("com.xiaomi.joyose.OVERRIDE_GAME_FRESHRATE")
+              putExtra("override_pkg_name", pkg)
+              putExtra("override_freshrate", fps)
+            → j0.b → PowerKeeper → DisplayModeSpecs
+
+旁路：w.h / w.i → 写 /data/system/mcd/df（"pkg fps"），PowerKeeper 也读这个文件兜底
+```
+
+### hook 点
+
+| # | 目标 | 位置 | 作用 |
+|---|---|---|---|
+| A1 | `k#a(String, int, Context)` | `utils/k.java:43` | 唯一广播出口，直接改 `override_freshrate` |
+| A2 | `k#m(Context, String, int)` | `utils/k.java:123` | 出口上游，`k.a` 是 synthetic（lambda 载体），挂普通方法做冗余 |
+| A3 | `w#h(Context, String, float, int)` | `utils/w.java:165` | 写 `df` 的 float 通道 |
+| A4 | `w#i(Context, String, int, int)` | `utils/w.java:205` | 写 `df` 的 int 通道 |
+| A5 | `JoyoseManagerNative#regulateGameFpsByMiFT(String, int)` | `JoyoseManagerNative.java:285` | 外部 Binder 入口（游戏助手 / 游戏空间） |
+
+### 实现要点
+
+```kotlin
+private fun overrideInt(chain: Chain, index: Int, fps: Int, point: String): Any? {
+    val original = chain.getArg(index) as? Int ?: return chain.proceed()
+    if (original <= 0) return chain.proceed()      // 0 = 系统自行决定，不干预
+    if (original == fps) return chain.proceed()
+    val args = chain.args.toTypedArray()           // args 只读，必须换整个数组
+    args[index] = fps
+    return chain.proceed(args)
+}
+```
+
+- `original <= 0` 时放行：Joyose 用 0 表示「不干预、交回系统」，把它改成固定值会让
+  非游戏场景也被锁帧。
+- `w.h` 的参数是 `float`，单独处理（`args[2] = fps.toFloat()`），不走 `overrideInt`。
+- 目标帧率为 0（开关关掉）时 `onHook()` 直接 return，一个点都不挂 —— 避免无谓的注入开销。
+
+### 边界
+
+- 只改帧率这一个值，**不动 CPU / GPU 频率与功耗策略**；温控该降频仍降频。
+- 不改云控数据源，Joyose 内部仍按原逻辑算，只是最终落地值被替换。
+- 帧率档位由 Joyose 用 `k.c(fps, 允许列表)` 取「最近的允许档」，若机型允许列表里没有
+  144/165，实际落地会退到最近的可用档 —— 这不是 hook 失效。
+- 静态 map 与 Handler 都在进程内，**改参数后需重启 Joyose 进程**（或重启手机）才重算。
+
+---
+
+## 16. powerkeeper_fps_lock —— 全局锁定刷新率 ✅（待真机验证）
+
+| 项 | 值 |
+|---|---|
+| Hook id | `powerkeeper_fps_lock` |
+| 目标 | `com.miui.powerkeeper`（单进程），APK 4.2.00 / 40200，`/system_ext/app/PowerKeeper` |
+| 反编译产物 | `D:/Code/Android/APK/out/powerkeeper`（2,627 个类） |
+| 实现 | `libhook/.../rules/powerkeeper/PowerKeeperFpsLockHook.kt` |
+| 参数 | `fps` = 0（关闭）/ 60 / 90 / 120 / 144 |
+
+### 与 joyose_fps_lock 的区别
+
+Joyose 只决定「某个游戏该跑多少帧」，发完广播就撒手；PowerKeeper 才是真正改显示器刷新率的一方，
+游戏、桌面、微信、视频全都要过它。想要「全局」（不止游戏）只能挂 PowerKeeper。
+
+### 帧率收口
+
+`com.miui.powerkeeper.statemachine.DisplayFrameSetting`（7,104 行，`extends Handler`，单例 `sInstance`）
+把 Joyose 广播、前台切换、温控、省电、场景识别全部汇到 `setScreenEffect` 这一层：
+
+```
+Joyose 广播 override_freshrate / 前台切换 / 温控 cookie=253 / 省电
+  → setScreenEffect(String pkg, int fps, int cookie)        :5443  ★ 主收口
+      → setScreenEffectInternal(int fps, int cookie, String) :5544
+          → applyFpsViaPowerkeeper(int fps)                  :1115  走场景引擎 method(1806L, 5, ...)
+          → DisplayFeatureManager.setScreenEffect(24, fps, cookie)  落显示驱动
+  → setScreenEffect(int fps, int cookie)                     :7098  温控专用，顺带写 thermal_limit_refresh_rate
+  → setFpsAync(String pkg, int fps[, int delay])             :5383 / :7094  异步下发
+```
+
+### 挂载的 7 个点
+
+| 方法 | 位置 | 改哪个参数 |
+|---|---|---|
+| `setScreenEffect(String, int, int)` | :5443 | 第 2 个（fps） |
+| `setScreenEffectInternal(int, int, String)` | :5544 | 第 1 个（fps） |
+| `applyFpsViaPowerkeeper(int)` | :1115 | 唯一参数 |
+| `setScreenEffect(int, int)` | :7098 | 第 1 个（fps） |
+| `setFpsAync(String, int, int)` | :5383 | 第 2 个（fps） |
+| `setFpsAync(String, int)` | :7094 | 第 2 个（fps） |
+| `getUserFps()` | :5863 | 直接改返回值（让 `mUserFps` 等于目标值） |
+
+`getUserFps()` 必须一起改：`setScreenEffect` 里有一处 `if (mUserFps <= 60) { setScreenEffectInternal(mUserFps, 247, pkg); return; }`
+（:5462-5469），如果用户把系统刷新率设成 60，不改 `mUserFps` 的话任何高于 60 的锁帧都会被这行短路掉。
+
+### 参数改写方式
+
+统一用 `chain.args.toTypedArray()` 换值（`Chain.args` 是 `Collections$UnmodifiableList`，不能下标赋值）。
+原值 `<= 0` 视为「无效调用」（熄屏、关闭态），原样放行，避免把屏幕锁死在异常状态。
+
+### 边界
+
+- 只改刷新率，不动 CPU / GPU 频率与功耗策略；内核温控 `display-fps` 冷却设备仍会被拉到高 state，
+  只是 PowerKeeper 不再听它的降帧指令 —— 温度高了照样降频。
+- 与 `joyose_fps_lock` 同时开启会互相覆盖，**只开一个**。
+- `mCurrentFps` / `mUserFps` 缓存在进程内，**改参数后需重启「电量和性能」进程**（`killall com.miui.powerkeeper`）才重算。
+
+---
+
+## 17. 新增 Hook 的模板
 
 ```kotlin
 package top.spacejoy.spacehook.libhook.rules.xxx
