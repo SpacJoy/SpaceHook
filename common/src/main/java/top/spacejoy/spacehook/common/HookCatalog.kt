@@ -812,6 +812,20 @@ object HookCatalog {
                 "弹出：AMapUtil#e(Context, 起点, 终点, 出行方式) + ty.a(Activity, List, String)#e()",
                 "兜底：mh.f0#a(Activity, double, double, String)（按签名定位，不带起点）",
             ),
+            params = listOf(
+                HookParam.Select(
+                    key = "mode",
+                    title = "默认出行方式",
+                    summary = "传给高德链接 t= 参数的出行方式。BOSS 原生在这里传的是 0（= 驾车），" +
+                        "所以默认改成公交；没有驾车选项。",
+                    default = 2,
+                    options = listOf(
+                        HookParam.Select.Option(1, "步行"),
+                        HookParam.Select.Option(2, "公共交通"),
+                        HookParam.Select.Option(3, "骑行"),
+                    ),
+                ),
+            ),
         ),
     )
 

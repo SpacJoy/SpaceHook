@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.ExceptionMode
+import top.spacejoy.spacehook.common.HookPrefs
 import top.spacejoy.spacehook.libhook.base.BaseHook
+import top.spacejoy.spacehook.libhook.utils.PrefsBridge
 
 /**
  * BOSS直聘：点职位地图卡片时跳过内置地图页，直接弹「用哪个地图导航」选择框。
@@ -68,12 +70,32 @@ class BossMapDirectPickerHook : BaseHook("boss_map_direct_picker") {
         const val CLS_QUICK_NAV_FAST_PATH = "mh.f0"
         const val METHOD_QUICK_NAV = "a"
 
-        /** 出行方式 "0" = 未指定，与内置页未选方式时的取值一致 */
-        const val TRAVEL_MODE_DEFAULT = "0"
+        /** 出行方式参数键（值为 [MODE_WALK] / [MODE_BUS] / [MODE_RIDE]） */
+        const val CFG_MODE = "mode"
+
+        /**
+         * 出行方式的取值。
+         *
+         * 这个值会原样填进高德链接的 `t=` 参数，对应关系来自 BOSS 内置地图页
+         * `GeekRouteMapActivity#Nf()` 的映射：1 → 公交、3 → 骑行、2 → 步行、其余 → 驾车。
+         * 也就是 `t=0` 在高德里就是**驾车**，这是之前跳过去总是开车方案的原因，
+         * 所以这里不再提供「驾车」选项。
+         */
+        const val MODE_WALK = 1
+        const val MODE_BUS = 2
+        const val MODE_RIDE = 3
 
         /** 住址标题为空时的兜底 */
         const val FALLBACK_START_NAME = "我的地址"
     }
+
+    /** 配置值 → 高德可识别的出行方式字符串 */
+    private val travelMode: String
+        get() = when (PrefsBridge.getInt(HookPrefs.configKey(id, CFG_MODE), MODE_BUS)) {
+            MODE_WALK -> "2"
+            MODE_RIDE -> "3"
+            else -> "1"
+        }
 
     private var pickerCtor: java.lang.reflect.Constructor<*>? = null
     private var showMethod: java.lang.reflect.Method? = null
@@ -302,7 +324,7 @@ class BossMapDirectPickerHook : BaseHook("boss_map_direct_picker") {
         val target = newNavLocation(locCls, lat, lon, address, geoId) ?: return false
         val start = buildStartLocation(locCls, param)
 
-        val list = buildList.invoke(null, activity, start, target, TRAVEL_MODE_DEFAULT) as? List<*>
+        val list = buildList.invoke(null, activity, start, target, travelMode) as? List<*>
         if (list.isNullOrEmpty()) {
             logw("没有可用的地图 App，走原生跳转")
             return false
