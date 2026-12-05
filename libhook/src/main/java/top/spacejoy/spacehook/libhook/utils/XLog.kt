@@ -28,7 +28,15 @@ object XLog {
     @Volatile
     var logLevel: Int = LEVEL_DEBUG
 
-    /** 是否输出调用栈（排障用） */
+    /**
+     * 详细日志开关（设置页的「调试模式」）。
+     *
+     * 打开时才会输出 `d` 级别的过程日志与各 Hook 内的诊断转储 —— 包括
+     * `BaseHook.logd` 和状态栏仪表的 `dumpView` / `dumpChain` / 心跳。
+     * 这些都要拼字符串甚至反射读字段，平时没有价值，关掉可以从源头省下开销。
+     *
+     * `w` / `e` 不受它影响：那是真正的故障信号。
+     */
     @Volatile
     var verbose: Boolean = false
 

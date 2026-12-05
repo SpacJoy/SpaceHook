@@ -93,7 +93,7 @@ fun SettingsScreen(
                 )
                 SwitchPreference(
                     title = "调试模式",
-                    summary = "输出详细日志，便于定位 Hook 未生效的问题",
+                    summary = "输出详细日志，便于定位 Hook 未生效的问题；状态栏仪表的诊断输出也只在开启时执行",
                     checked = debugMode,
                     onCheckedChange = {
                         debugMode = it

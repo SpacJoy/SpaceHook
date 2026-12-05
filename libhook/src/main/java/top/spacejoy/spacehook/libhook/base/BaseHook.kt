@@ -127,8 +127,18 @@ abstract class BaseHook(val id: String) {
 
     // ==================== 日志 ====================
 
+    /**
+     * 过程诊断日志，只在设置里的「调试模式」打开时输出。
+     *
+     * `d` 记录的是「走到哪一步、匹配到哪个类、这次改写了什么」这类过程信息，
+     * 平时没有价值却要拼字符串、进日志缓冲；让它在源头上就不执行。
+     * **真正的故障信号请用 [logw] / [loge]**，它们不受这个开关影响。
+     */
+    protected fun logd(message: String) {
+        if (XLog.verbose) XLog.d(message, id)
+    }
+
     protected fun log(message: String) = XLog.i(message, id)
-    protected fun logd(message: String) = XLog.d(message, id)
     protected fun logw(message: String) = XLog.w(message, id)
     protected fun loge(message: String, t: Throwable? = null) = XLog.e(message, t, id)
 
