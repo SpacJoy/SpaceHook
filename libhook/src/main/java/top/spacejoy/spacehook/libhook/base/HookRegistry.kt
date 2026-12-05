@@ -8,6 +8,7 @@ import top.spacejoy.spacehook.libhook.rules.clock.AlarmSwapSnoozeDismissHook
 import top.spacejoy.spacehook.libhook.rules.clock.AlarmSwipeDismissDistanceHook
 import top.spacejoy.spacehook.libhook.rules.douyin.DouYinNoCropHook
 import top.spacejoy.spacehook.libhook.rules.generic.InstallerRedirectHook
+import top.spacejoy.spacehook.libhook.rules.joyose.JoyoseFpsLockHook
 import top.spacejoy.spacehook.libhook.rules.systemui.CardStyleTilesHook
 import top.spacejoy.spacehook.libhook.rules.systemui.ControlCenterOrderHook
 import top.spacejoy.spacehook.libhook.rules.systemui.DeviceCenterSizeHook
@@ -58,6 +59,9 @@ object HookRegistry {
 
         // ===== BOSS直聘 =====
         "boss_map_direct_picker" to { BossMapDirectPickerHook() },
+
+        // ===== 游戏性能 =====
+        "joyose_fps_lock" to { JoyoseFpsLockHook() },
     )
 
     /** 已注册的全部 Hook id */

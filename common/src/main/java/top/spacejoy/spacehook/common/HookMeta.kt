@@ -59,6 +59,8 @@ enum class HookCategory(val displayName: String) {
      */
     SYSTEM_FRAMEWORK("系统框架"),
     SOUND_RECORDER("录音机"),
+    /** 游戏性能类（Joyose 等小米游戏服务），UI 上平铺展示 */
+    GAME_PERFORMANCE("游戏性能"),
     CLOCK("时钟"),
     INSTALLER("安装器"),
     NETWORK_DISK("网盘"),

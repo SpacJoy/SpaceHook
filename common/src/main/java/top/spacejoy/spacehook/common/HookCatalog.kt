@@ -64,6 +64,12 @@ object HookCatalog {
             category = AppCategory.THIRD_PARTY,
             note = "职位地图卡片直接跳第三方地图导航",
         ),
+        TargetApp(
+            packageName = "com.xiaomi.joyose",
+            displayName = "Joyose",
+            category = AppCategory.SYSTEM,
+            note = "游戏帧率决策服务：锁帧、屏蔽云控与温控降帧",
+        ),
     )
 
     // ==================== Hook 功能 ====================
@@ -823,6 +829,42 @@ object HookCatalog {
                         HookParam.Select.Option(1, "步行"),
                         HookParam.Select.Option(2, "公共交通"),
                         HookParam.Select.Option(3, "骑行"),
+                    ),
+                ),
+            ),
+        ),
+        HookMeta(
+            id = "joyose_fps_lock",
+            name = "锁定游戏帧率",
+            description = "把游戏的屏幕刷新率固定在你选的档位上，温控降帧、省电降帧、" +
+                "云控降帧与游戏助手下发的降帧全部失效。只锁刷新率，不动 CPU / GPU 的" +
+                "频率与功耗策略 —— 温度高了照样降频，只是屏幕不跟着掉帧。",
+            targetPackages = listOf("com.xiaomi.joyose"),
+            category = HookCategory.GAME_PERFORMANCE,
+            defaultEnabled = false,
+            requiresReboot = true,
+            hookPoints = listOf(
+                "com.xiaomi.joyose.utils.k#a(String, int, Context)（广播出口，" +
+                    "Intent com.xiaomi.joyose.OVERRIDE_GAME_FRESHRATE 的唯一发起点）",
+                "com.xiaomi.joyose.utils.k#m(Context, String, int)（出口上游，主线程延时发包）",
+                "com.xiaomi.joyose.utils.w#h(Context, String, float, int)（写 /data/system/mcd/df）",
+                "com.xiaomi.joyose.utils.w#i(Context, String, int, int)（写 /data/system/mcd/df）",
+                "com.xiaomi.joyose.JoyoseManagerNative#regulateGameFpsByMiFT(String, int)（Binder 入口）",
+            ),
+            params = listOf(
+                HookParam.Select(
+                    key = "fps",
+                    title = "目标帧率",
+                    summary = "游戏内实际渲染与屏幕刷新率都锁到这个值。选「关闭」则完全不干预。" +
+                        "改完需重启 Joyose 进程（或重启手机）。",
+                    default = 0,
+                    options = listOf(
+                        HookParam.Select.Option(0, "关闭"),
+                        HookParam.Select.Option(60, "60"),
+                        HookParam.Select.Option(90, "90"),
+                        HookParam.Select.Option(120, "120"),
+                        HookParam.Select.Option(144, "144"),
+                        HookParam.Select.Option(165, "165"),
                     ),
                 ),
             ),
