@@ -37,6 +37,20 @@ internal object MeterSlot {
     private var dummyUnit: TextView? = null
     private var containerRef: WeakReference<ViewGroup>? = null
 
+    /**
+     * 上一次刷新时有没有内容。
+     *
+     * 容器重建（`IconManager.destroy()` → `removeAllViews()`）后要把槽位补挂回去，
+     * 但「因为没内容而摘掉」的情况（仅充电时没插电）不能补挂，否则旧文本会复活。
+     */
+    @Volatile
+    private var hasContent = false
+
+    /** 记录「当前该不该显示」，由刷新链路每次写入 */
+    fun setHasContent(value: Boolean) {
+        hasContent = value
+    }
+
     /** 这个对象是不是我们造的槽位视图（Hook 里靠它跳过自己的视图） */
     fun isSlotView(target: Any?): Boolean = target != null && target === slotView
 
@@ -81,6 +95,7 @@ internal object MeterSlot {
      */
     fun ensureIn(container: ViewGroup?): Boolean {
         if (container == null) return false
+        containerRef = WeakReference(container)
         var view = slotView
         if (view == null) {
             // 没 anchor 就拿容器自己当锚点：构造只需要一个 Context
@@ -90,25 +105,55 @@ internal object MeterSlot {
         return attachTo(container, view)
     }
 
+    /**
+     * 容器布局完了，但槽位不在这一份里 —— 需要立刻重新挂一次。
+     *
+     * 解锁、下拉再收起控制中心都会让状态栏重建：要么 `IconManager.destroy()` 的
+     * `removeAllViews()` 把子视图清空，要么整块 `MiuiPhoneStatusBarView` 换成新实例
+     * （连容器都换新）。两种情况槽位都会掉出来，而定时刷新最长要 1 秒才轮到，
+     * 用户看到的就是「网速先回来、一秒后仪表才冒出来」。
+     *
+     * 判断条件刻意不看容器身份：之前那版比对「是不是上次记下的那个容器」，重建后
+     * 容器换新实例，比对不上就整条失效了（这正是它没起作用的原因）。
+     * 现在只看**槽位自己还在不在一个正在显示的容器里**：
+     * 还在能看见的地方就不该动它（控制中心、息屏的容器布局时不该把槽位抢走）；
+     * 掉出来了、或者留在已经不可见的旧容器上，就说明该重新挂了。
+     */
+    fun missingFrom(container: ViewGroup): Boolean {
+        if (!hasContent) return false
+        val view = slotView ?: return false
+        if (view.parent === container) return false
+        val parent = view.parent as? View
+        return parent == null || !parent.isShown
+    }
+
+    /**
+     * 直接挂回容器，不经过刷新链路。
+     *
+     * 补挂只需要「视图回到容器末尾」这一步：文本还在槽位自己的 TextView 里，
+     * 数据也由下一次 tick 继续刷新。走 [refreshSlot] 还得先找 anchor、重算文本、
+     * 判空，任何一步不满足就整条断掉 —— 那正是补挂迟迟不生效的隐患。
+     *
+     * @return true 表示这次真的挂上去了
+     */
+    fun forceAttachTo(container: ViewGroup): Boolean {
+        val view = slotView ?: return false
+        if (view.parent === container) return false
+        return attachTo(container, view)
+    }
+
     /** 把视图挂到容器末尾；已挂则直接返回 true */
-    private fun attachTo(container: ViewGroup, view: View): Boolean {
-        // 已经挂在这个容器里就不用动
+    private fun attachTo(container: ViewGroup, view: View): Boolean {        // 已经挂在这个容器里就不用动
         if (view.parent === container) return true
 
         // 被摘掉过（IconManager.destroy() 会 removeAllViews）→ 先脱离旧父容器
         (view.parent as? ViewGroup)?.removeView(view)
 
-        // 两侧留白用**视图自身的 padding** 表达，而不是 layoutParams 的 margin。
-        //
+        // 两侧留白用**视图自身的 padding** 表达（见 applyBox），markers 不放 layoutParams：
         // 容器 onLayout 按「子 View 宽度 + padding」累加 translationX 来摆位置，
-        // 它会读 getPaddingStart()/getPaddingEnd()，所以 padding 能被正确计入；
-        // 而 margin 在它的坐标系里完全不被考虑，设了也没用。
-        val density = container.resources.displayMetrics.density
-        val padStart = (marginStartDp * density).toInt()
-        val padEnd = (marginEndDp * density).toInt()
-        if (view.paddingLeft != padStart || view.paddingRight != padEnd) {
-            view.setPadding(padStart, view.paddingTop, padEnd, view.paddingBottom)
-        }
+        // 它会读 getPaddingStart()/getPaddingEnd()；而 margin 在它的坐标系里完全不被考虑。
+        // padding 是 View 自身的属性，detach 再挂回来不会丢，所以这里不用再写一次。
+
         val params = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -126,6 +171,9 @@ internal object MeterSlot {
             //
             // 追加到末尾还有个好处：原生图标的索引全都不受影响。
             container.addView(view, params)
+            // 重新挂上来时把隐藏状态一并复位：detach 只脱离父容器，不会清
+            // removeFlag / visibility，带着「已移除」的状态挂回来仍然看不见。
+            revive(view)
             true
         } catch (_: Throwable) {
             false
@@ -208,13 +256,58 @@ internal object MeterSlot {
         return instance
     }
 
+    /**
+     * 槽位自身的盒子样式：固定宽度、垂直偏移。
+     *
+     * 这两项必须落在**槽位视图**（容器里的那个子 View）上，不能落在内部 TextView 上：
+     * - `translationY` 内部那个会被原生 `updateResources$15()` 写成负偏移（给原生错位双行用），
+     *   [resetTranslationY] 已把它常驻归零；用户的垂直偏移得加在整块槽位上。
+     * - `minimumWidth` 只有设在容器直接子 View 上才参与 `MiuiStatusIconContainer` 的排布。
+     *
+     * 每秒都会重写一次（[write] 调用），所以容器重建、系统改字号之后不会残留旧值。
+     * **只动 translationY，绝不碰 translationX** —— 位置完全由后者决定（见 [attachTo]）。
+     */
+    private fun applyBox(fixedWidthDp: Int, verticalOffsetDp: Int) {
+        val view = slotView ?: return
+        // 内部文字框的位移始终归零（原生会反复写负值）
+        resetTranslationY()
+
+        // 两侧间距也每次重写一遍：改设置只改 padding，容器不会再走 attachTo，
+        // 不在这里补就表现为「改空隙要等状态栏重建才生效」。
+        val density = view.resources.displayMetrics.density
+        val padStart = (marginStartDp * density).toInt()
+        val padEnd = (marginEndDp * density).toInt()
+        if (view.paddingLeft != padStart || view.paddingRight != padEnd) {
+            view.setPadding(padStart, view.paddingTop, padEnd, view.paddingBottom)
+        }
+
+        val widthPx = if (fixedWidthDp > 0) {
+            (fixedWidthDp * density).toInt()
+        } else {
+            0
+        }
+        if (view.minimumWidth != widthPx) view.minimumWidth = widthPx
+
+        // 符号与网速那条保持一致（StatusBarMeterHookBase.applyStyle 里对原生视图也取负），
+        // 这样同一个设置项在网速和仪表上挪的方向相同
+        val offsetY = -(verticalOffsetDp * density)
+        if (view.translationY != offsetY) view.translationY = offsetY
+    }
+
     /** 写入仪表文本；[anchor] 用来同步主题色与字号 */
-    fun write(text: String, anchor: View?, fontSizeSp: Int, fontStyle: Int, align: Int) {
+    fun write(
+        text: String,
+        anchor: View?,
+        fontSizeSp: Int,
+        fontStyle: Int,
+        align: Int,
+        fixedWidthDp: Int = 0,
+        verticalOffsetDp: Int = 0,
+    ) {
         val number = textView ?: return
         if (number.text?.toString() != text) number.text = text
         // 不要碰 translationX：容器只靠它定位（onLayout 把所有子 View 都摆在 x=0）
-        // translationY 必须归零：原生 updateResources$15() 会写负偏移（见 applyTextStyle 注释）
-        resetTranslationY()
+        applyBox(fixedWidthDp, verticalOffsetDp)
 
         // 颜色跟原生网速视图保持一致，主题切换（深/浅色）才能对上。
         // anchor 可能已经消失（超级岛占位），这时沿用上次记下的颜色，别把文字弄成默认黑。
@@ -280,7 +373,13 @@ internal object MeterSlot {
      * 原来 `applyLayout()` 末尾会归零 translationY，但那里已经对槽位视图 return 了，
      * 所以必须在这里补回来 —— 否则还原字号也不会恢复。
      */
-    fun applyTextStyle(fontSizeSp: Int, fontStyle: Int, align: Int) {
+    fun applyTextStyle(
+        fontSizeSp: Int,
+        fontStyle: Int,
+        align: Int,
+        fixedWidthDp: Int = 0,
+        verticalOffsetDp: Int = 0,
+    ) {
         val number = textView ?: return
         if (fontSizeSp > 0) {
             number.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp.toFloat())
@@ -293,7 +392,7 @@ internal object MeterSlot {
         }
         // 位置归零：原生 updateResources$15() 会把这个 TextView 的 translationY 设成
         // 负偏移（给原生错位双行用的），在槽位里表现为整体抬升
-        resetTranslationY()
+        applyBox(fixedWidthDp, verticalOffsetDp)
     }
 
     /**
@@ -370,6 +469,110 @@ internal object MeterSlot {
             repaired = true
         }
         return repaired
+    }
+
+    /**
+     * 自愈：槽位被系统的图标黑名单隐藏后拉回来。
+     *
+     * `StatusBarIconControllerImpl.refreshIconGroup()` 会遍历图标容器里的**每个**子 View 调
+     * `setBlocked(黑名单.contains(getSlot()))`。我们的槽位继承 NetworkSpeedView，
+     * `getSlot()` 返回 `"network_speed"`，而这个名字在 `MINI_RIGHT_BLOCK_LIST`（极简模式）
+     * 和外部下发的隐藏名单里都有 —— 一旦命中就 `setBlocked(true)` → `setRemove(true)` →
+     * 容器 `onLayout` 里 `performRemove()` → `setVisibility(GONE)`，此后没有任何事件会把它拉回来
+     * （`removeFlag` 还会让 `applyToView` 整套样式失效），只能重启 SystemUI 才好。
+     *
+     * 所以这里三样一起清：`mBlocked`、`mHelper.removeFlag`、`visibility`。
+     * 只清 visibility 不够 —— `removeFlag` 仍在时下一次 `onLayout` 会再隐藏一遍。
+     *
+     * @return true 表示这次确实修过
+     */
+    fun repairVisibility(): Boolean {
+        val view = slotView ?: return false
+        // 状态栏自身没在屏幕上（息屏 / 下拉栏挡着 / 容器被摘）时不要抢着显示
+        val parent = view.parent as? View ?: return false
+        if (!parent.isShown || view.isShown) return false
+        revive(view)
+        view.requestLayout()
+        return true
+    }
+
+    /**
+     * 把容器算出来的显示状态改回「正常显示」。
+     *
+     * `MiuiStatusIconContainer.onLayout` 会把落在超级岛区域内的图标标成 `inIslandState = 10`，
+     * 写回视图时 `MiuiStatusBarFolmeViewState` 直接把它们压成 alpha=0、scale=0.4、blur=30
+     * ——视图是真的消失，再靠 Folme 淡入补回来（日志里的 `cur = 0.0 value = 1.0`）。
+     * 仪表每秒刷一次文本 → 每秒一次 requestLayout → 每秒被压一次，看上去就是不停闪。
+     *
+     * 在状态写回视图之前把这些值改回来，Folme 比对「目标值 == 现值」就不再起动画。
+     * **绝不碰 translationX**：容器只靠它定位。
+     */
+    fun sanitizeState(state: Any?) {
+        if (state == null) return
+        setField(state, "alpha", 1.0f)
+        setField(state, "scaleX", 1.0f)
+        setField(state, "scaleY", 1.0f)
+        setField(state, "blur", 0)
+        setField(state, "gone", false)
+        setField(state, "visibleState", 0)
+        setField(state, "inIslandState", 20)
+        setField(state, "hiddenBySpace", false)
+        setField(state, "justAdded", false)
+        setField(state, "forceAppear", false)
+    }
+
+    /**
+     * 容器每次布局完把槽位的可见性顶回去。
+     *
+     * 容器判定完会调 `setVisibleState(2)`，而 NetworkSpeedView 里 `mContainer` 被我们指成
+     * 视图自己（见 [create]），一次 `setVisibility(4)` 就让整个槽位不可见。这里只做三件
+     * 便宜的事：alpha/scale 归位、blur 清零、visibility 拉回 VISIBLE，不触发 requestLayout。
+     */
+    fun holdVisible() {
+        val view = slotView ?: return
+        if (!hasContent) return
+        sanitizeState(stateOf(view))
+        if (view.alpha != 1f) view.alpha = 1f
+        if (view.scaleX != 1f) view.scaleX = 1f
+        if (view.scaleY != 1f) view.scaleY = 1f
+        setBlurRadius(view, 0)
+        setField(view, "mVisibleState", 0)
+        if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+    }
+
+    /** 容器挂在每个子视图上的状态对象（`R.id.status_bar_view_state_tag`），没有就是 null */
+    private fun stateOf(view: View): Any? {
+        val tag = try {
+            view.resources.getIdentifier("status_bar_view_state_tag", "id", PKG_SYSTEMUI)
+        } catch (_: Throwable) {
+            View.NO_ID
+        }
+        if (tag <= 0) return null
+        return try {
+            view.getTag(tag)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun setBlurRadius(view: View, radius: Int) {
+        try {
+            view.javaClass.getMethod("setBlurRadius", Int::class.javaPrimitiveType).invoke(view, radius)
+        } catch (_: Throwable) {
+            // 不是 IBlurEffect 的实例，忽略
+        }
+    }
+
+    /**
+     * 把视图的隐藏状态整体复位。
+     *
+     * 只改 `visibility` 不够：`removeFlag` 还在时，容器下一次 `onLayout` 会走
+     * `getRemoveFlag()` 分支跳过它并再调一次 `performRemove()`，又变回 GONE。
+     */
+    private fun revive(view: View) {
+        setField(view, "mBlocked", false)
+        getField(view, "mHelper")?.let { setField(it, "removeFlag", false) }
+        if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
     }
 
     /** 诊断用：当前实际行数配置（心跳日志里打出来，下次出问题不用靠截图反推） */
@@ -455,6 +658,8 @@ internal object MeterSlot {
 
 
     private const val CLS_VIEW = "com.android.systemui.statusbar.views.NetworkSpeedView"
+
+    private const val PKG_SYSTEMUI = "com.android.systemui"
 
     /**
      * 槽位 TextView 的固定行数。

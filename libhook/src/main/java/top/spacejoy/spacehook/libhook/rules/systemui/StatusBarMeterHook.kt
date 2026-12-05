@@ -5,6 +5,7 @@ import top.spacejoy.spacehook.libhook.rules.systemui.meter.MeterReader
 import top.spacejoy.spacehook.libhook.rules.systemui.meter.StatusBarMeterHookBase
 import top.spacejoy.spacehook.libhook.rules.systemui.meter.StatusBarMeterState
 import top.spacejoy.spacehook.libhook.utils.PrefsBridge
+import top.spacejoy.spacehook.libhook.utils.XLog
 
 /**
  * 状态栏功耗 / 温度仪表。
@@ -70,9 +71,10 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
                 // 两侧都默认给 6dp，否则会和相邻内容贴在一起。
                 StatusBarMeterState.meterGapLeftDp = cfg("gap_left", 6)
                 StatusBarMeterState.meterGapRightDp = cfg("gap_right", 6)
-                // 「仅充电时显示」：没插电就整段留空，把原生内容顶掉
-                // 返回与槽位数等长的空串，保持「下标 = 槽位」的对应关系不变
-                if (cfg("in_charge", OFF) == ON && !reader.isCharging()) return slots.map { "" }
+                // 「仅充电时显示」：没插电就整个隐藏槽位，不留空白。
+                // 不能只把 4 个槽位都填空串——空视图仍会被容器测量出宽度，
+                // 状态栏上会留一段看得见的空隙（原生空文本的宽度）。
+                if (cfg("in_charge", OFF) == ON && !reader.isCharging()) return emptyList()
                 val parts = ArrayList<String>(4)
                 val trace = StringBuilder()
                 for (slot in slots) {
@@ -104,7 +106,7 @@ internal class StatusBarMeterHook : StatusBarMeterHookBase("status_bar_meter") {
                     // 占位符由 StatusBarMeterState 在拼行时丢弃。
                     parts.add(text ?: "")
                 }
-                if (renderDiagLeft > 0) {
+                if (XLog.verbose && renderDiagLeft > 0) {
                     renderDiagLeft--
                     log("槽位诊断: 配置[${slots.joinToString(",")}] → $trace")
                 }

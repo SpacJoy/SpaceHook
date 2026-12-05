@@ -420,7 +420,7 @@ object HookCatalog {
                 HookParam.Select(
                     key = "in_charge",
                     title = "显示时机",
-                    summary = "「仅充电时」会在没插电时整段留空，把原生网速一起顶掉",
+                    summary = "「仅充电时」没插电就整个隐藏，不留空白",
                     default = 0,
                     options = listOf(
                         HookParam.Select.Option(0, "始终显示"),
@@ -574,10 +574,21 @@ object HookCatalog {
                 HookParam.IntRange(
                     key = "decimals",
                     title = "小数位数",
-                    summary = "速率保留的小数位",
+                    summary = "只对 MB 生效；KB 一律取整（状态栏位置紧，0.1KB 的精度意义不大）",
                     default = 1,
                     min = 0,
                     max = 2,
+                ),
+                HookParam.Select(
+                    key = "unit_threshold_kb",
+                    title = "转 MB 阈值",
+                    summary = "超过这个 KB 数就换成 MB；调到 99 可以让三位数的 KB 不再占地方",
+                    default = 1023,
+                    options = listOf(
+                        HookParam.Select.Option(99, "大于 99 KB"),
+                        HookParam.Select.Option(999, "大于 999 KB"),
+                        HookParam.Select.Option(1023, "满 1 MB"),
+                    ),
                 ),
                 HookParam.Select(
                     key = "hide_unit",

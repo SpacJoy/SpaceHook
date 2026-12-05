@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import top.spacejoy.spacehook.libhook.base.BaseHook
 import top.spacejoy.spacehook.libhook.utils.PrefsBridge
+import top.spacejoy.spacehook.libhook.utils.XLog
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -62,6 +63,16 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
     /** 槽位心跳计数（低频打印运行态） */
     private var slotHeartbeat = 0
 
+    /**
+     * 详细日志是否开启（设置里的「调试模式」）。
+     *
+     * 所有诊断都有成本：`dumpView` 要反射读字段再拼字符串，`dumpChain` 要向上走 6 层
+     * 父容器，心跳要实时格式化网速/功耗。这些平时全都不要执行 —— 只在用户主动开
+     * 调试模式时才跑，避免为了「排查用的日志」长期付 CPU。
+     */
+    private val verbose: Boolean
+        get() = XLog.verbose
+
     /** 自愈修复日志剩余条数（排查完置 0 即可静音） */
     private var repairDiagLeft = 10
 
@@ -75,6 +86,9 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
     private var unitDefaultPx = 0f
     private var numberDefaultTypeface: Typeface? = null
     private var unitDefaultTypeface: Typeface? = null
+
+    /** 上一次实际套用过的样式指纹，见 [styleChanged] */
+    private var styleSignature: String? = null
 
     private val tick = object : Runnable {
         override fun run() {
@@ -97,14 +111,28 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
                             )
                         }
                     }
+                    // 自愈：槽位被系统图标黑名单隐藏后拉回来（详见 MeterSlot.repairVisibility）
+                    if (MeterSlot.repairVisibility()) {
+                        if (repairDiagLeft > 0) {
+                            repairDiagLeft--
+                            logw(
+                                "槽位被图标黑名单隐藏，已恢复：行数=" + MeterSlot.maxLinesForLog() +
+                                    " 宽=" + (MeterSlot.viewForLog()?.width ?: -1),
+                            )
+                        }
+                    }
                     // 网速链路：仍然写原生网速视图。
                     // 一次刷新只组装一次——网速是差分采样，组装两遍会白白推进一次基线。
                     val text = StatusBarMeterState.composeNative()
                     if (text != null) {
+                        // 样式是否变了先算一次：判据要比对整轮所有视图，不能放在逐个视图里判
+                        // （第一个视图套完就会把指纹改掉，后面的视图会被当成「没变」跳过）
+                        val styleChanged = styleChanged()
                         for (view in views) {
                             if (MeterSlot.isSlotView(view)) continue
                             writeText(view, text)
                             applyStructure(view)
+                            if (styleChanged) applyStyle(view)
                         }
                     }
                     // 仪表链路：写独立的槽位视图，与网速那个 View 完全分开，
@@ -132,19 +160,21 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
     final override fun onHook() {
         StatusBarMeterState.register(id, createContributor())
         StatusBarMeterState.onCompose = { parts, result ->
-            if (diagLeft > 0) {
+            if (verbose && diagLeft > 0) {
                 diagLeft--
                 logd("组装诊断: 片段$parts → 数字框[${result.first}] 单位框[${result.second}]")
             }
         }
         if (StatusBarMeterState.claimInstaller()) installHooks()
-        logd(
-            "已挂载：与同位置的其它仪表合并显示，刷新 ${StatusBarMeterState.refreshMs()}ms" +
-                " 状态实例=${System.identityHashCode(StatusBarMeterState)}" +
-                " 类装载器=${javaClass.classLoader?.let { System.identityHashCode(it) }}",
-        )
-        // Hook 视角的配置真相：DB 里有值但这里没有，说明是框架快照没回灌
-        log("配置快照: ${PrefsBridge.dump(id)}")
+        if (verbose) {
+            logd(
+                "已挂载：与同位置的其它仪表合并显示，刷新 ${StatusBarMeterState.refreshMs()}ms" +
+                    " 状态实例=${System.identityHashCode(StatusBarMeterState)}" +
+                    " 类装载器=${javaClass.classLoader?.let { System.identityHashCode(it) }}",
+            )
+            // Hook 视角的配置真相：DB 里有值但这里没有，说明是框架快照没回灌
+            log("配置快照: ${PrefsBridge.dump(id)}")
+        }
     }
 
     private fun installHooks() {
@@ -156,6 +186,65 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
         }
         controller?.let { hookController(it) }
         view?.let { hookView(it) }
+        requireClass(CLS_CONTAINER)?.let { hookContainer(it) }
+        requireClass(CLS_FOLME_STATE)?.let { hookFolmeState(it) }
+    }
+
+    /**
+     * 状态写回视图的最后一道关口。
+     *
+     * 容器 `onLayout` 把落在超级岛区域内的图标标成 `inIslandState = 10`，随后调
+     * `animateTo` / `applyToView` 把 alpha 压成 0、scale 压成 0.4、blur 压成 30 —— 视图真的消失，
+     * 再靠 Folme 从 0 淡回 1。仪表每秒刷一次文本 → 每秒一次 `requestLayout` → 每秒被压一次。
+     *
+     * 在这个出口把状态改回「正常显示」，Folme 比对「目标值 == 现值」就直接 resetTo，不起动画。
+     */
+    private fun hookFolmeState(clazz: Class<*>) {
+        for (name in FOLME_WRITE_METHODS) {
+            hookAllMethods(clazz, name) { chain ->
+                val target = chain.args.getOrNull(0)
+                if (MeterSlot.isSlotView(target)) MeterSlot.sanitizeState(chain.thisObject)
+                chain.proceed()
+            }
+        }
+    }
+
+    /**
+     * 图标容器的布局链路：槽位掉出来后立刻补一次，不等定时器。
+     *
+     * 状态栏重建（解锁、下拉再收起控制中心）走的是 `IconManager.destroy()`，
+     * 它只做 `mGroup.removeAllViews()`；也可能整块 `MiuiPhoneStatusBarView` 换新实例。
+     * 两种情况下槽位都会掉出来，而定时器最长要 1 秒才轮到。
+     *
+     * 只做一件事：发现「容器布局完了、槽位不在里面」，推到下一帧挂回去。
+     * 文本还在槽位自己的 TextView 里，数据由定时刷新继续写，不在这里重算。
+     */
+    private fun hookContainer(clazz: Class<*>) {
+        val types: Array<Class<*>> = arrayOf(
+            Boolean::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+            Int::class.javaPrimitiveType!!,
+        )
+        replace(clazz, "onLayout", types) { chain ->
+            val result = chain.proceed()
+            try {
+                (chain.thisObject as? ViewGroup)?.let { container ->
+                    // 布局刚结束就把槽位的 alpha/scale/可见性顶回正常值：
+                    // 容器会按「有没有被超级岛盖住」把图标压成 alpha=0，而我们自己的槽位
+                    // 永远该显示（用户装仪表就是为了看它），压下去反而变成每秒闪一次。
+                    MeterSlot.holdVisible()
+                    if (MeterSlot.missingFrom(container)) {
+                        // 正在 layout 期间挂视图会触发 requestLayout 递归，推到下一帧
+                        handler?.post { MeterSlot.forceAttachTo(container) }
+                    }
+                }
+            } catch (t: Throwable) {
+                loge("槽位补挂失败", t)
+            }
+            result
+        }
     }
 
     /** 文本链路 + 可见性链路 */
@@ -175,7 +264,7 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
         hookExecutable(bridge) { chain ->
             if (StatusBarMeterState.active) {
                 val controller = chain.args.getOrNull(0)
-                if (bridgeDiagLeft > 0) {
+                if (verbose && bridgeDiagLeft > 0) {
                     bridgeDiagLeft--
                     logd("可见性桥: 控制器=#${controller?.let { System.identityHashCode(it) }}")
                 }
@@ -203,6 +292,32 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
 
     /** 视图链路：缓存视图、套用字体样式、拦下所有写文本的入口 */
     private fun hookView(clazz: Class<*>) {
+        // 槽位必须报一个**不受系统图标名单管辖**的名字。
+        //
+        // `StatusBarIconControllerImpl.refreshIconGroup()` 会遍历图标容器里每个子 View
+        // 调 `setBlocked(名单.contains(getSlot()))`，而 `getSlot()` 继承自 NetworkSpeedView
+        // 会返回 "network_speed" —— 这个名字同时出现在 `MINI_RIGHT_BLOCK_LIST`（极简模式）
+        // 和外部下发的隐藏名单里。一旦命中：setBlocked(true) → setRemove(true) →
+        // 容器 onLayout 调 performRemove() → setVisibility(GONE)，之后没有任何事件会把它
+        // 拉回来（removeFlag 还会让 Folme 样式整体失效），只能重启 SystemUI。
+        replace(clazz, "getSlot") { chain ->
+            if (MeterSlot.isSlotView(chain.thisObject)) MeterSlot.SLOT_NAME else chain.proceed()
+        }
+
+        // `setVisibleState(2, …)` 会把 mContainer（槽位里指成视图自己）设成 INVISIBLE，
+        // 容器每次布局都会对我们的槽位判一次 2，槽位就一直看不见。
+        replace(
+            clazz,
+            "setVisibleState",
+            arrayOf(Int::class.javaPrimitiveType!!, Boolean::class.javaPrimitiveType!!),
+        ) { chain ->
+            if (MeterSlot.isSlotView(chain.thisObject)) {
+                chain.proceed(arrayOf<Any?>(0, false))
+            } else {
+                chain.proceed()
+            }
+        }
+
         replace(clazz, "onFinishInflate") { chain ->
             val result = chain.proceed()
             try {
@@ -290,12 +405,39 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
     private fun refreshSlot(anchor: View?) {
         if (!StatusBarMeterState.hasSeparate) {
             // 仪表关了 → 把槽位摘掉，别在状态栏留一块空白
+            MeterSlot.setHasContent(false)
             MeterSlot.detach()
             return
         }
-        // 间距由仪表自己的配置决定：左空隙 = 与左侧网速的距离，右空隙 = 与电池的距离
-        MeterSlot.marginStartDp = StatusBarMeterState.meterGapLeftDp
-        MeterSlot.marginEndDp = StatusBarMeterState.meterGapRightDp
+        // 间距由仪表自己的配置决定：左空隙 = 与左侧网速的距离，右空隙 = 与电池的距离。
+        // 再叠加「左/右外边距」—— 槽位用不了 layoutParams margin（容器的 onLayout 不读它，
+        // 只认子 View 的 padding），所以两者合并成一个 padding 值，
+        // 否则那两个设置项对仪表完全没有作用。
+        val slotContributor = StatusBarMeterState.separateContributor()
+        MeterSlot.marginStartDp =
+            StatusBarMeterState.meterGapLeftDp + (slotContributor?.leftMarginDp ?: 0)
+        MeterSlot.marginEndDp =
+            StatusBarMeterState.meterGapRightDp + (slotContributor?.rightMarginDp ?: 0)
+
+        // 文本先算：内容为空时把槽位整个摘掉，不能留一个空视图挂在容器里。
+        // 空视图照样会被容器测量，而 NetworkSpeedView.getNetworkSpeedWidth() 在
+        // 「宽度 == padding 之和」时返回 mEmptyWidth（原生空文本 "0.00 "/"KB/s " 的宽度），
+        // 于是状态栏上留下一段看得见的空白 —— 「仅充电时显示」没插电就是这个状态。
+        val text = StatusBarMeterState.composeSlot()
+        if (text == null) {
+            if (slotDiagLeft > 0) {
+                slotDiagLeft--
+                logw("仪表文本为空: reader=" + (StatusBarMeterState.reader != null))
+            }
+            return
+        }
+        if (text.isBlank()) {
+            MeterSlot.setHasContent(false)
+            MeterSlot.detach()
+            return
+        }
+        // 记下「现在该显示」，容器重建时（MeterSlot.reattachIfMissing）据此补挂
+        MeterSlot.setHasContent(true)
 
         // anchor 是原生网速视图，用来定位容器。但它可能被超级岛 / 状态栏重建清空，
         // 所以 anchor 为空时退回到「上次记下的容器」继续工作，别让仪表跟着停摆。
@@ -322,28 +464,22 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
             }
             return
         }
-        val text = StatusBarMeterState.composeSlot()
-        if (text == null) {
-            if (slotDiagLeft > 0) {
-                slotDiagLeft--
-                logw("仪表文本为空: reader=" + (StatusBarMeterState.reader != null))
-            }
-            return
-        }
         // 低频心跳：确认槽位仍然挂在容器上（每 60 次刷新打一条，排查时够用又不刷屏）
-        if (++slotHeartbeat % 60 == 0) {
-            val v = MeterSlot.viewForLog()
-            logd(
-                "槽位心跳: 文本=[" + text.replace("\n", "/") + "] " +
-                    "附着=" + (v?.isAttachedToWindow ?: false) +
-                    " 可见=" + (v?.isShown ?: false) +
-                    " 宽=" + (v?.width ?: -1) +
-                    " 高=" + MeterSlot.heightForLog() +
-                    " 行数=" + MeterSlot.maxLinesForLog() +
-                    " 单行=" + MeterSlot.singleLineForLog() +
-                    " 位移Y=" + MeterSlot.translationYForLog() +
-                    " 下标=" + ((v?.parent as? ViewGroup)?.indexOfChild(v) ?: -1),
-            )
+        if (verbose) {
+            if (++slotHeartbeat % 60 == 0) {
+                val v = MeterSlot.viewForLog()
+                logd(
+                    "槽位心跳: 文本=[" + text.replace("\n", "/") + "] " +
+                        "附着=" + (v?.isAttachedToWindow ?: false) +
+                        " 可见=" + (v?.isShown ?: false) +
+                        " 宽=" + (v?.width ?: -1) +
+                        " 高=" + MeterSlot.heightForLog() +
+                        " 行数=" + MeterSlot.maxLinesForLog() +
+                        " 单行=" + MeterSlot.singleLineForLog() +
+                        " 位移Y=" + MeterSlot.translationYForLog() +
+                        " 下标=" + ((v?.parent as? ViewGroup)?.indexOfChild(v) ?: -1),
+                )
+            }
         }
         val contributor = StatusBarMeterState.separateContributor()
         MeterSlot.write(
@@ -352,8 +488,11 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
             fontSizeSp = contributor?.fontSizeSp ?: 0,
             fontStyle = contributor?.fontStyle ?: StatusBarMeterState.FONT_DEFAULT,
             align = contributor?.align ?: StatusBarMeterState.ALIGN_NATIVE,
+            // 槽位是独立视图，固定宽度 / 垂直偏移得单独传下去 —— applyStyle 对槽位是提前 return 的
+            fixedWidthDp = contributor?.fixedWidthDp ?: 0,
+            verticalOffsetDp = contributor?.verticalOffsetDp ?: 0,
         )
-        if (slotDiagLeft > 0) {
+        if (verbose && slotDiagLeft > 0) {
             slotDiagLeft--
             logd("仪表槽位已写入: [" + text + "]")
         }
@@ -367,6 +506,7 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
      * 锁屏。往上打 6 层容器名 + id，再带上 `isShown`，就能定位重复来自哪一支。
      */
     private fun dumpChain(view: View) {
+        if (!verbose) return
         if (!chainDumped.add(System.identityHashCode(view))) return
         try {
             val sb = StringBuilder("视图来源: #").append(System.identityHashCode(view))
@@ -424,7 +564,7 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
             if (unit.text?.toString() != right) unit.text = right
             if (unit.visibility != View.VISIBLE) unit.visibility = View.VISIBLE
         }
-        if (writeDiagLeft > 0) {
+        if (verbose && writeDiagLeft > 0) {
             writeDiagLeft--
             logd(
                 "写入回读: #${System.identityHashCode(view)} id=${resId(view)} vis=${view.visibility}" +
@@ -471,9 +611,36 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
             params.width = ViewGroup.LayoutParams.WRAP_CONTENT
             (params as? LinearLayout.LayoutParams)?.weight = 0f
             view.layoutParams = params
-            log("承载视图归位: width=WRAP_CONTENT")
+            if (verbose) log("承载视图归位: width=WRAP_CONTENT")
         }
     }
+
+    /**
+     * 定时刷新里补一次「配置变了就重套样式」。
+     *
+     * 原生网速视图的字号 / 字重 / 对齐只在三种时机被套用：视图创建（[onViewReady]）、
+     * 系统改字号或主题（[STYLE_REFRESH_METHODS]）、原生 `updateResources` 之后。
+     * 用户在设置里改字号时这几种都不会发生 —— 这就是「网速字号要重启 SystemUI 才生效」的原因。
+     * 功耗仪表没这个问题：它走独立槽位，每秒刷新都会重新写一次字号。
+     *
+     * 只在指纹变化时才套，不能无条件每秒调用：`setTextSize` / `layoutParams` / `translationY`
+     * 每一步都会触发 requestLayout，每秒来一遍等于持续让状态栏重排。
+     */
+    private fun styleChanged(): Boolean {
+        val primary = StatusBarMeterState.nativeContributor() ?: return false
+        return styleSignatureOf(primary) != styleSignature
+    }
+
+    /** 样式配置的指纹；[applyStyle] 套完会记下它，供 [applyStyleIfChanged] 比对 */
+    private fun styleSignatureOf(contributor: StatusBarMeterState.Contributor): String =
+        contributor.fontSizeSp.toString() + "," +
+            contributor.fontStyle + "," +
+            contributor.align + "," +
+            contributor.fixedWidthDp + "," +
+            contributor.leftMarginDp + "," +
+            contributor.rightMarginDp + "," +
+            contributor.verticalOffsetDp + "," +
+            contributor.layout
 
     /**
      * 字号 / 字重 / 对齐 / 固定宽度 / 边距 / 垂直偏移。
@@ -485,7 +652,7 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
     private fun applyStyle(target: Any?) {
         val view = target as? View ?: return
 
-        // 槽位视图走独立通道：只改字号/字重/对齐，绝不碰 maxLines 与容器结构。
+        // 槽位视图走独立通道：只改字号/字重/对齐/盒子尺寸，绝不碰 maxLines 与容器结构。
         // 它和原生网速视图是同一套类，但排布模型完全不同（单 TextView + \n 双行
         // vs 两个文本框各限 1 行），混用同一套 applyStyle 会把温度那行裁掉。
         if (MeterSlot.isSlotView(view)) {
@@ -494,6 +661,8 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
                 fontSizeSp = contributor?.fontSizeSp ?: 0,
                 fontStyle = contributor?.fontStyle ?: StatusBarMeterState.FONT_DEFAULT,
                 align = contributor?.align ?: StatusBarMeterState.ALIGN_NATIVE,
+                fixedWidthDp = contributor?.fixedWidthDp ?: 0,
+                verticalOffsetDp = contributor?.verticalOffsetDp ?: 0,
             )
             MeterSlot.repairIfBroken()
             return
@@ -565,6 +734,9 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
 
             // 单行 / 双行的实际排布
             applyLayout(view, primary?.layout == StatusBarMeterState.LAYOUT_DUAL)
+
+            // 套完就记账：定时刷新靠它判断用户是不是改了设置（见 applyStyleIfChanged）
+            if (primary != null) styleSignature = styleSignatureOf(primary)
         } catch (t: Throwable) {
             logw("应用字体样式失败：${t.message}")
         }
@@ -680,7 +852,7 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
 
             root.removeViewAt(index)
             root.addView(row, index, params)
-            logd("容器改为竖排: ${container.javaClass.simpleName} → LinearLayout(VERTICAL)")
+            if (verbose) logd("容器改为竖排: ${container.javaClass.simpleName} → LinearLayout(VERTICAL)")
             row
         } catch (t: Throwable) {
             logw("容器改竖排失败：${t.message}")
@@ -717,10 +889,10 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
             val parent = view.parent as? ViewGroup
             if (view.id != View.NO_ID && parent != null) {
                 parent.removeView(view)
-                logd("摘掉重复视图: #${System.identityHashCode(view)} 保留 #${System.identityHashCode(keep)}")
+                if (verbose) logd("摘掉重复视图: #${System.identityHashCode(view)} 保留 #${System.identityHashCode(keep)}")
             } else if (view.visibility != View.GONE) {
                 view.visibility = View.GONE
-                logd("隐藏重复视图: #${System.identityHashCode(view)} 保留 #${System.identityHashCode(keep)}")
+                if (verbose) logd("隐藏重复视图: #${System.identityHashCode(view)} 保留 #${System.identityHashCode(keep)}")
             }
         }
     }
@@ -730,6 +902,7 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
 
     /** 一次性视图结构诊断：搞清原生到底怎么摆这两个文本框、一共几个实例 */
     private fun dumpView(view: View) {
+        if (!verbose) return
         if (!dumpedViews.add(System.identityHashCode(view))) return
         try {
             val number = getField(view, FIELD_NUMBER_TEXT) as? TextView ?: return
@@ -789,6 +962,12 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
 
         const val CLS_CONTROLLER = "com.android.systemui.statusbar.policy.NetworkSpeedController"
         const val CLS_VIEW = "com.android.systemui.statusbar.views.NetworkSpeedView"
+        const val CLS_CONTAINER = "com.android.systemui.statusbar.views.MiuiStatusIconContainer"
+
+        /** 图标状态的基类，`animateTo` / `applyToView` 是唯一把状态写到视图上的出口 */
+        const val CLS_FOLME_STATE = "com.android.systemui.statusbar.anim.MiuiStatusBarFolmeViewState"
+
+        val FOLME_WRITE_METHODS = arrayOf("animateTo", "applyToView")
 
         /** D8 合成的静态访问桥，dex 中的真实名字（Java 里非法，故 jadx 会改名） */
         const val NEST_UPDATE_VISIBILITY = "-\$\$Nest\$mupdateVisibility"

@@ -129,6 +129,9 @@ internal class StatusBarSpeedHook : StatusBarMeterHookBase("status_bar_speed") {
 
     private val decimals: Int get() = cfg("decimals", 1).coerceIn(0, 2)
 
+    /** 超过这个 KB 数就换成 MB 单位；默认 1023（满 1MB 才换），调小可提前省宽度 */
+    private val unitThresholdKb: Int get() = cfg("unit_threshold_kb", DEFAULT_UNIT_THRESHOLD_KB)
+
     private val hideUnit: Boolean get() = cfg("hide_unit", OFF) == ON
 
     /** 隐藏 ↑ / ↓ 箭头 */
@@ -137,16 +140,25 @@ internal class StatusBarSpeedHook : StatusBarMeterHookBase("status_bar_speed") {
     /** 隐藏速率后缀里的 `/s`，保留 KB / MB */
     private val hidePerSec: Boolean get() = cfg("hide_per_s", OFF) == ON
 
-    /** 速率拆成「数字 / 单位」两段；`hide_unit` 时单位段为空 */
+    /**
+     * 速率拆成「数字 / 单位」两段；`hide_unit` 时单位段为空。
+     *
+     * 单位切换的阈值可调（[unitThresholdKb]，默认 1023 = 满 1MB 才换），
+     * 调小就能提前换成 MB，省状态栏宽度。
+     *
+     * 小数位按单位分开：**KB 取整、MB 才带小数**（MB 至少 1 位，否则 1.5MB 会被抹成「2MB」），
+     * 与电流「低于阈值用 mA 取整、达到阈值换 A 带小数」是同一套规则。
+     * 状态栏宽度紧张，KB 这一档小数位纯属白占地方。
+     */
     private fun rateParts(bytesPerSec: Double): Pair<String, String> {
         val kb = bytesPerSec / 1024.0
         val value: String
         val unit: String
-        if (kb >= 1024.0) {
-            value = MeterReader.fmt(kb / 1024.0, decimals)
+        if (kb > unitThresholdKb) {
+            value = MeterReader.fmt(kb / 1024.0, maxOf(decimals, 1))
             unit = if (hidePerSec) "MB" else "MB/s"
         } else {
-            value = MeterReader.fmt(kb, decimals)
+            value = MeterReader.fmt(kb, 0)
             unit = if (hidePerSec) "KB" else "KB/s"
         }
         return if (hideUnit) value to "" else value to unit
@@ -181,6 +193,9 @@ internal class StatusBarSpeedHook : StatusBarMeterHookBase("status_bar_speed") {
 
         /** 低速隐藏阈值默认值（KB/s） */
         const val DEFAULT_HIDE_SLOW_KB = 64
+
+        /** 换 MB 的默认阈值（KB）：1023 = 攒满 1MB 才换，这样 999KB 不会显示成「1.0MB」 */
+        const val DEFAULT_UNIT_THRESHOLD_KB = 1023
 
         const val OFF = 0
         const val ON = 1
