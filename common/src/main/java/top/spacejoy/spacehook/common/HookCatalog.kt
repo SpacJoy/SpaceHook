@@ -70,6 +70,12 @@ object HookCatalog {
             category = AppCategory.SYSTEM,
             note = "游戏帧率决策服务：锁帧、屏蔽云控与温控降帧",
         ),
+        TargetApp(
+            packageName = "com.miui.powerkeeper",
+            displayName = "电量和性能",
+            category = AppCategory.SYSTEM,
+            note = "屏幕刷新率总调度：全局锁帧，压掉温控与省电降帧",
+        ),
     )
 
     // ==================== Hook 功能 ====================
@@ -865,6 +871,41 @@ object HookCatalog {
                         HookParam.Select.Option(120, "120"),
                         HookParam.Select.Option(144, "144"),
                         HookParam.Select.Option(165, "165"),
+                    ),
+                ),
+            ),
+        ),
+        HookMeta(
+            id = "powerkeeper_fps_lock",
+            name = "全局锁定刷新率",
+            description = "把整台手机的屏幕刷新率钉在选择的值上，所有应用都生效。" +
+                "温控降帧、省电降帧、场景识别降帧全部失效，但 CPU / GPU 频率与功耗策略不受影响 —— " +
+                "温度高了照样降频，只是屏幕不跟着掉刷新率。",
+            targetPackages = listOf("com.miui.powerkeeper"),
+            category = HookCategory.GAME_PERFORMANCE,
+            defaultEnabled = false,
+            requiresReboot = true,
+            hookPoints = listOf(
+                "com.miui.powerkeeper.statemachine.DisplayFrameSetting#setScreenEffect(String, int, int)（主收口）",
+                "com.miui.powerkeeper.statemachine.DisplayFrameSetting#setScreenEffectInternal(int, int, String)",
+                "com.miui.powerkeeper.statemachine.DisplayFrameSetting#applyFpsViaPowerkeeper(int)（场景引擎通道）",
+                "com.miui.powerkeeper.statemachine.DisplayFrameSetting#setScreenEffect(int, int)（温控专用 cookie 253）",
+                "com.miui.powerkeeper.statemachine.DisplayFrameSetting#setFpsAync(String, int, int) 与 (String, int)",
+                "com.miui.powerkeeper.statemachine.DisplayFrameSetting#getUserFps()（用户上限）",
+            ),
+            params = listOf(
+                HookParam.Select(
+                    key = "fps",
+                    title = "目标帧率",
+                    summary = "全系统所有界面固定在这个刷新率。选「关闭」则完全不干预。" +
+                        "改完需重启「电量和性能」进程（或重启手机）。与 Joyose 锁帧同时开会互相打架，只开一个。",
+                    default = 0,
+                    options = listOf(
+                        HookParam.Select.Option(0, "关闭"),
+                        HookParam.Select.Option(60, "60"),
+                        HookParam.Select.Option(90, "90"),
+                        HookParam.Select.Option(120, "120"),
+                        HookParam.Select.Option(144, "144"),
                     ),
                 ),
             ),

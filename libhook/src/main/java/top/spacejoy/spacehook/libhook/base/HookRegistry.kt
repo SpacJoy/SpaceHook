@@ -9,6 +9,7 @@ import top.spacejoy.spacehook.libhook.rules.clock.AlarmSwipeDismissDistanceHook
 import top.spacejoy.spacehook.libhook.rules.douyin.DouYinNoCropHook
 import top.spacejoy.spacehook.libhook.rules.generic.InstallerRedirectHook
 import top.spacejoy.spacehook.libhook.rules.joyose.JoyoseFpsLockHook
+import top.spacejoy.spacehook.libhook.rules.powerkeeper.PowerKeeperFpsLockHook
 import top.spacejoy.spacehook.libhook.rules.systemui.CardStyleTilesHook
 import top.spacejoy.spacehook.libhook.rules.systemui.ControlCenterOrderHook
 import top.spacejoy.spacehook.libhook.rules.systemui.DeviceCenterSizeHook
@@ -62,6 +63,7 @@ object HookRegistry {
 
         // ===== 游戏性能 =====
         "joyose_fps_lock" to { JoyoseFpsLockHook() },
+        "powerkeeper_fps_lock" to { PowerKeeperFpsLockHook() },
     )
 
     /** 已注册的全部 Hook id */
