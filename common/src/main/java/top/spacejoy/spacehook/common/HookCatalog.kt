@@ -782,6 +782,21 @@ object HookCatalog {
             ),
         ),
         HookMeta(
+            id = "amap_hide_car_tab",
+            name = "隐藏驾车出行方式",
+            description = "把「驾车」从路线页顶部的出行方式标签栏里去掉，只留公交 / 步行 / 骑行等。" +
+                "只影响标签栏显示，不改路线算法；若某次进入时默认就落在驾车方案上，" +
+                "会自动切到第一个可用方式。",
+            targetPackages = listOf("com.autonavi.minimap"),
+            category = HookCategory.AMAP,
+            defaultEnabled = false,
+            requiresReboot = true,
+            hookPoints = listOf(
+                "com.amap.bundle.planhome.view.RouteInputViewContainer#setRouteTypes(List, int)（17.05.0.2005）",
+                "上游：PlanHomePresenter#A(int, List) → RouteZoomTabView#setTabs",
+            ),
+        ),
+        HookMeta(
             id = "boss_map_direct_picker",
             name = "地图卡片直接选导航 App",
             description = "点职位详情里的地图卡片时，不再进入 BOSS 自带的内置地图页，" +

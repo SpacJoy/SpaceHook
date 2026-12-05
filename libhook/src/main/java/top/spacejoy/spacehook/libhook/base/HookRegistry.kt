@@ -1,6 +1,7 @@
 package top.spacejoy.spacehook.libhook.base
 
 import top.spacejoy.spacehook.libhook.rules.amap.AmapDefaultRouteHook
+import top.spacejoy.spacehook.libhook.rules.amap.AmapHideCarTabHook
 import top.spacejoy.spacehook.libhook.rules.bosszhipin.BossMapDirectPickerHook
 import top.spacejoy.spacehook.libhook.rules.cloudmusic.CloudMusicNoSmartPlayLoadingHook
 import top.spacejoy.spacehook.libhook.rules.clock.AlarmSwapSnoozeDismissHook
@@ -53,6 +54,7 @@ object HookRegistry {
 
         // ===== 高德地图 =====
         "amap_default_route" to { AmapDefaultRouteHook() },
+        "amap_hide_car_tab" to { AmapHideCarTabHook() },
 
         // ===== BOSS直聘 =====
         "boss_map_direct_picker" to { BossMapDirectPickerHook() },
