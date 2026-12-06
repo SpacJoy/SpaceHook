@@ -367,18 +367,13 @@ abstract class BaseHook(val id: String) {
      */
     fun setField(target: Any?, fieldName: String, value: Any?): Boolean {
         if (target == null) return false
-        var c: Class<*>? = target.javaClass
-        while (c != null) {
-            try {
-                val f = c.getDeclaredField(fieldName)
-                f.isAccessible = true
-                f.set(target, value)
-                return true
-            } catch (_: Throwable) {
-                c = c.superclass
-            }
+        val field = FieldCache.find(target.javaClass, fieldName) ?: return false
+        return try {
+            field.set(target, value)
+            true
+        } catch (_: Throwable) {
+            false
         }
-        return false
     }
 
     fun setBooleanField(target: Any?, fieldName: String, value: Boolean): Boolean =
@@ -386,17 +381,12 @@ abstract class BaseHook(val id: String) {
 
     fun getField(target: Any?, fieldName: String): Any? {
         if (target == null) return null
-        var c: Class<*>? = target.javaClass
-        while (c != null) {
-            try {
-                val f = c.getDeclaredField(fieldName)
-                f.isAccessible = true
-                return f.get(target)
-            } catch (_: Throwable) {
-                c = c.superclass
-            }
+        val field = FieldCache.find(target.javaClass, fieldName) ?: return null
+        return try {
+            field.get(target)
+        } catch (_: Throwable) {
+            null
         }
-        return null
     }
 
     fun getStaticObjectField(clazz: Class<*>?, fieldName: String): Any? {

@@ -354,6 +354,33 @@ Hook 页的二级/三级页面侧滑返回时**没有任何跟手动画**，松�
 
 ## 五、变更日志
 
+### 2026-12-06 按 simpleperf 采样报告优化状态栏仪表的 CPU 开销
+
+线上 SystemUI 采样（60 秒 / 2000Hz / 3790 样本）显示最热的链路是
+`StatusBarMeterHookBase$tick$1.run`，而它是 `status_bar_speed` 抢到 `claimInstaller()`
+安装权后启动的定时器（`status_bar_meter` 当时是关的）。tick 内部的主要开销四处：
+
+1. **`applyLayout` 无条件调 `setSingleLine(false)`**（`StatusBarMeterHookBase.kt:780,782`）。
+   `TextView.setSingleLine(false)` 内部会把 `maxLines` 改写成 `MAX_VALUE` 并 `requestLayout`，
+   紧接着下一行的 `maxLines = 1` 又是一次 —— 每秒**两次**整帧重排，一路 `requestLayout` 冒泡到
+   `NotificationShadeWindowView` → `scheduleVsync`，文本没变也照跑。改为先判后写。
+2. **往不可见实例写文本**。登记表里通常有 8 个 `NetworkSpeedView`（状态栏 / 息屏 / 下拉栏各一份，
+   还有 XML 膨胀出的副本），tick 每秒往全部 8 个写文本、每个都触发布局链，而屏幕上只有 1 个可见。
+   循环里加 `if (!view.isShown) continue`；不可见的实例下次可见时自然由下一个 tick 补上（≤1 个周期）。
+3. **反射字段没缓存**。`BaseHook.getField` / `setField` 和 `MeterSlot` 里同名方法每次都
+   `getDeclaredField` + `setAccessible`，逐字段名称比对再过 JNI，每秒十几次。
+   新增 `libhook/.../base/FieldCache.kt`：`ConcurrentHashMap<Class, ConcurrentHashMap<String, Field>>`，
+   连「沿继承链找不到」的否定结果一起缓存（字段表运行期不变，否定结果不会失效）。
+   键用 `Class` 对象本身 —— 状态栏插件是独立 ClassLoader，同名类必须分开缓存。
+4. **电池粘性广播每秒读一次**。`registerReceiver(null, ACTION_BATTERY_CHANGED)` 是一次跨进程调用，
+   而电量 / 温度 / 充电状态变化很慢。缓存窗口从硬编码 1 秒改为 `BATTERY_CACHE_MS = 3000L`。
+   另外 `powerSupplyDir()` 每次都扫 5 个候选目录、每秒被调两次（功耗 + 电流各一次），
+   改为结果缓存（空串代表「扫过、确实没有」，避免每秒重扫）。
+
+**报告里两条建议没采纳**：①「writeText 前比对文本」已经在做（`StatusBarMeterHookBase.kt` 里
+`if (number.text?.toString() != left)`）；②「网速缓存提到 800~1000ms 能砍掉 tick 里 40% 开销」不对 ——
+tick 必须每秒取一次新样本才能算速率，缓存再长也省不掉那次 Binder 调用，只会让速度值失真。
+
 ### 2026-12-04 `status_bar_meter` 页面上的配置全部实时生效（垂直偏移、固定宽度、左右外边距）
 
 `applyStyle()` 对槽位视图是**提前 return** 的：只转发字号、字重、对齐三项，垂直偏移、固定宽度、

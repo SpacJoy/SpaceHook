@@ -130,8 +130,19 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
                         val styleChanged = styleChanged()
                         for (view in views) {
                             if (MeterSlot.isSlotView(view)) continue
-                            writeText(view, text)
-                            applyStructure(view)
+                            // 文本只写给屏幕上真正显示的那一份。
+                            // 登记表里通常有 8 个 NetworkSpeedView（状态栏 / 息屏 / 下拉栏各一份，
+                            // 还有 XML 膨胀出来的副本），往不可见的实例写文本同样会走
+                            // TextView.setText → requestLayout 整帧重排，纯属给系统添活。
+                            // 不可见的实例在下次可见时自然会被下一次 tick 补上（≤1 个刷新周期）。
+                            //
+                            // 样式不能跟着一起跳过：`styleChanged` 只在用户改设置时成立一次，
+                            // 跳过就等于那份视图永远拿不到新样式，等它下次显示出来时指纹已经记过、
+                            // 再也不会重套。样式本来也只在这一轮里跑一次，没多少开销。
+                            if (view.isShown) {
+                                writeText(view, text)
+                                applyStructure(view)
+                            }
                             if (styleChanged) applyStyle(view)
                         }
                     }
@@ -777,9 +788,13 @@ internal abstract class StatusBarMeterHookBase(id: String) : BaseHook(id) {
 
         // 每个文本框只承载一段文本，各限 1 行：
         // 双行时「上传」写在数字框、「下载」写在单位框，两个框上下相邻，自然成为两行。
-        number.isSingleLine = false
+        //
+        // 必须判后再写：`setSingleLine(false)` 内部会把 maxLines 掀到 MAX_VALUE 并 requestLayout，
+        // 紧接着再把 maxLines 写回 1 又是一次 requestLayout。无条件调用的结果是**每秒两次**
+        // 整帧重排（一路冒泡到 NotificationShadeWindowView → scheduleVsync），文本没变也照跑。
+        if (number.isSingleLine) number.isSingleLine = false
         if (number.maxLines != 1) number.maxLines = 1
-        unit.isSingleLine = false
+        if (unit.isSingleLine) unit.isSingleLine = false
         if (unit.maxLines != 1) unit.maxLines = 1
 
         // 上下两行对不齐会很难看，统一靠左（双行时上下行对齐成栅格）

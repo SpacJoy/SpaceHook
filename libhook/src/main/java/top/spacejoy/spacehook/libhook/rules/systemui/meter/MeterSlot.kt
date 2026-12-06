@@ -8,6 +8,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import top.spacejoy.spacehook.libhook.base.FieldCache
 import java.lang.ref.WeakReference
 
 /**
@@ -607,32 +608,22 @@ internal object MeterSlot {
     }
 
     private fun setField(target: Any, name: String, value: Any?): Boolean {
-        var c: Class<*>? = target.javaClass
-        while (c != null) {
-            try {
-                val f = c.getDeclaredField(name)
-                f.isAccessible = true
-                f.set(target, value)
-                return true
-            } catch (_: Throwable) {
-                c = c.superclass
-            }
+        val field = FieldCache.find(target.javaClass, name) ?: return false
+        return try {
+            field.set(target, value)
+            true
+        } catch (_: Throwable) {
+            false
         }
-        return false
     }
 
     private fun getField(target: Any, name: String): Any? {
-        var c: Class<*>? = target.javaClass
-        while (c != null) {
-            try {
-                val f = c.getDeclaredField(name)
-                f.isAccessible = true
-                return f.get(target)
-            } catch (_: Throwable) {
-                c = c.superclass
-            }
+        val field = FieldCache.find(target.javaClass, name) ?: return null
+        return try {
+            field.get(target)
+        } catch (_: Throwable) {
+            null
         }
-        return null
     }
 
     /** 槽位名：刻意避开 network_speed，免得被极简模式黑名单连坐 */

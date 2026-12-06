@@ -23,14 +23,20 @@ internal class MeterReader(private val context: Context) {
     private var batteryIntent: Intent? = null
     private var batteryAt = 0L
 
+    /** [powerSupplyDir] 的缓存；空串表示「扫过、本机确实没有可用节点」 */
+    private var powerSupplyPath: String? = null
+
     /**
      * 取电池广播。
      * ACTION_BATTERY_CHANGED 是粘性广播，registerReceiver(null, ...) 直接拿到当前值；
-     * 每秒最多读一次，避免高频刷新时反复走 Binder。
+     * 每次 registerReceiver 都是一次跨进程调用，所以缓存一段时间。
+     *
+     * 缓存窗口取 3 秒而不是 1 秒：电量 / 温度 / 充电状态本身就变化很慢，
+     * 按 tick 频率（1 秒）读等于每秒白跑一次 Binder，对显示没有任何影响。
      */
     private fun battery(): Intent? {
         val now = SystemClock.elapsedRealtime()
-        batteryIntent?.let { if (now - batteryAt < 1000L) return it }
+        batteryIntent?.let { if (now - batteryAt < BATTERY_CACHE_MS) return it }
         val intent = try {
             context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         } catch (_: Throwable) {
@@ -48,12 +54,23 @@ internal class MeterReader(private val context: Context) {
         null
     }
 
-    /** 定位可用的电源节点目录（不同机型/内核命名不同） */
+    /**
+     * 定位可用的电源节点目录（不同机型/内核命名不同）。
+     *
+     * 结果缓存起来：每次都要对 5 个候选目录做 `File.exists()`，而每秒渲染会调它两次
+     * （功耗与电流各一次）。节点路径在运行期不变，扫到一次就够了。
+     */
     private fun powerSupplyDir(): String? {
+        powerSupplyPath?.let { return it.ifEmpty { null } }
         for (name in POWER_SUPPLY_DIRS) {
             val dir = "$POWER_SUPPLY_ROOT/$name"
-            if (File("$dir/current_now").exists()) return dir
+            if (File("$dir/current_now").exists()) {
+                powerSupplyPath = dir
+                return dir
+            }
         }
+        // 记空串表示「扫过、确实没有」，避免每秒重复扫
+        powerSupplyPath = ""
         return null
     }
 
@@ -265,6 +282,9 @@ internal class MeterReader(private val context: Context) {
 
         /** 同一帧内网速结果的复用窗口 */
         private const val SPEED_CACHE_MS = 200L
+
+        /** 电池粘性广播的缓存窗口：电量/温度/充电状态变化很慢，没必要跟着 tick 读 */
+        private const val BATTERY_CACHE_MS = 3000L
 
         /**
          * thermal 节点扫描失败后的重扫间隔。
